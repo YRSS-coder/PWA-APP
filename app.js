@@ -1655,11 +1655,12 @@
 
           const next = JSON.parse(JSON.stringify(state));
           const seen = new Set(next.expenses.map(importFingerprint));
-          let success = 0, skipped = 0, dup = 0, pendingTransfer = 0;
+          let success = 0, skipped = 0, dup = 0, pendingTransfer = 0, partialRefund = 0;
           for (let i = headerIdx + 1; i < rows.length; i++) {
             const r = rows[i];
             if (!r || r.length < 2) continue;
-            const occurred_at = parseFlexibleTime(stripFormulaPrefix(r[colTime]));
+            const rawTime = r[colTime];
+            const occurred_at = parseFlexibleTime((typeof rawTime === 'number' || rawTime instanceof Date) ? rawTime : stripFormulaPrefix(rawTime));
             let amount = null;
             const rawAmt = r[colAmt];
             if (typeof rawAmt === 'number') amount = safeAmount(Math.abs(rawAmt));
@@ -1698,22 +1699,35 @@
               };
             } else {
               const statusText = colStatus >= 0 ? String(r[colStatus] || '').trim() : '';
+              if (/全额退款/.test(statusText)) { skipped++; continue; }
               if (/交易关闭|等待付款|未付款|失败|已撤销/.test(statusText) && !/退款/.test(statusText)) { skipped++; continue; }
+              const isPartialRefund = /部分退款/.test(statusText);
               const dirText = colDir >= 0 ? String(r[colDir] || '').trim() : '';
+              const isNeutralDir = !dirText || dirText === '/' || /转账|不计收支|中性/.test(dirText);
               const goods = colGoods >= 0 ? String(r[colGoods] || '').trim() : '';
               const party = colCounterparty >= 0 ? String(r[colCounterparty] || '').trim() : '';
               const noteRaw = [party, goods].filter(Boolean).join(' - ').replace(/^\/$/, '');
               let type = 'expense';
               let isRefund = false;
-              if (/退款/.test(dirText)) { type = 'income'; isRefund = true; }
-              else if (/支出|付款/.test(dirText)) type = 'expense';
-              else if (/收入|收款/.test(dirText)) type = 'income';
-              else if (/转账|不计收支|中性/.test(dirText)) type = 'transfer';
-              else if (/退款/.test(statusText) || /退款/.test(noteRaw)) { type = 'income'; isRefund = true; }
+              if (isPartialRefund) {
+                if (/收入|收款/.test(dirText)) type = 'income';
+                else if (isNeutralDir) type = 'transfer';
+                else type = 'expense';
+              } else if (/退款/.test(dirText) || /退款/.test(statusText) || (isNeutralDir && /退款/.test(goods))) {
+                type = 'income';
+                isRefund = true;
+              } else if (/支出|付款/.test(dirText)) {
+                type = 'expense';
+              } else if (/收入|收款/.test(dirText)) {
+                type = 'income';
+              } else if (isNeutralDir) {
+                type = 'transfer';
+              }
 
               const account = normalizeAccount(colPay >= 0 ? r[colPay] : '', isAlipayFile);
               const category = isRefund ? '其他' : guessCategory(noteRaw, type);
               const orderId = colOrder >= 0 ? String(r[colOrder] || '').trim().slice(0, 80) : '';
+              const notePrefix = isPartialRefund ? '[部分退款待核对] ' : (type === 'transfer' ? '[待核对转账] ' : '');
               rec = {
                 id: uid(),
                 occurred_at,
@@ -1724,7 +1738,7 @@
                 transfer_to: type === 'transfer' ? '待核对账户' : '',
                 trip: '',
                 reimbursed: false,
-                note: (type === 'transfer' ? '[待核对转账] ' : '') + (noteRaw || '导入账单'),
+                note: notePrefix + (noteRaw || '导入账单'),
                 raw_text: orderId ? `单号:${orderId}` : ''
               };
             }
@@ -1732,6 +1746,7 @@
             if (seen.has(fp)) { dup++; continue; }
             seen.add(fp);
             if (rec.type === 'transfer' && rec.transfer_to === '待核对账户') pendingTransfer++;
+            if (rec.note && rec.note.startsWith('[部分退款待核对] ')) partialRefund++;
             next.expenses.push(rec);
             success++;
           }
@@ -1742,7 +1757,7 @@
           renderAll();
           const box = document.getElementById('import-result-box');
           box.classList.remove('hidden');
-          box.textContent = `导入完成：新增 ${success} 条，跳过重复 ${dup} 条，跳过无法解析 ${skipped} 条${pendingTransfer ? `，其中 ${pendingTransfer} 条转账转入账户待核对（已标记「待核对账户」）` : ''}。`;
+          box.textContent = `导入完成：新增 ${success} 条，跳过重复 ${dup} 条，跳过无法解析 ${skipped} 条${pendingTransfer ? `，其中 ${pendingTransfer} 条转账转入账户待核对（已标记「待核对账户」）` : ''}${partialRefund ? `，${partialRefund} 条部分退款金额待核对` : ''}。`;
           showToast(`成功导入 ${success} 条账单${dup ? `，跳过重复 ${dup} 条` : ''}`);
         } catch (err) {
           showToast('解析文件失败，请确认文件格式正确', 'error');
