@@ -1,0 +1,5 @@
+# Vendor 依赖锁定（sha384）
+chart.umd.min.js  version=4.4.1  source=https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js
+  sha384-9nhczxUqK87bcKHh20fSQcTGD4qq5GhayNYSYWqwBkINBhOfQLg/P5HG5lF1urn4
+xlsx.full.min.js  version=0.20.3  source=https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js
+  sha384-EnyY0/GSHQGSxSgMwaIPzSESbqoOLSexfnSMN2AP+39Ckmn92stwABZynq1JyzdT

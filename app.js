@@ -1,0 +1,2482 @@
+// =========================================================================
+    // 1. 常量与 Asia/Shanghai 时区工具
+    // =========================================================================
+    const STORAGE_KEY = 'standalone_ledger_v1_data';
+    const THEME_KEY = 'standalone_ledger_v1_theme';
+    const PRIVACY_KEY = 'standalone_ledger_v1_privacy';
+    const LAST_EXPORT_KEY = 'standalone_ledger_v1_last_export_at';
+    const CORRUPT_KEY = 'standalone_ledger_v1_corrupt_bak';
+    const SCHEMA_VERSION = 1;
+    const XLSX_SRI = 'sha384-EnyY0/GSHQGSxSgMwaIPzSESbqoOLSexfnSMN2AP+39Ckmn92stwABZynq1JyzdT';
+    let lastPersistedRaw = null;
+
+    // ---- 安全与金额工具层（Carbon 深审补强）----
+    function safeStr(v, max = 200) {
+      if (v === null || v === undefined) return '';
+      const t = typeof v === 'string' ? v : String(v);
+      return t.slice(0, max);
+    }
+    function safeAmount(v) {
+      if (typeof v === 'string' && v.trim() === '') return null;
+      const n = Number(v);
+      if (!Number.isFinite(n) || n < 0 || n > 1e11) return null;
+      return Math.round(n * 100) / 100;
+    }
+    function safeSignedAmount(v) {
+      if (typeof v === 'string' && v.trim() === '') return null;
+      const n = Number(v);
+      if (!Number.isFinite(n) || Math.abs(n) > 1e11) return null;
+      const r = Math.round(n * 100) / 100;
+      return r === 0 ? 0 : r;
+    }
+    function centsOf(v) { const a = safeAmount(v); return a === null ? 0 : Math.round(a * 100); }
+    function signedCentsOf(v) { const a = safeSignedAmount(v); return a === null ? 0 : Math.round(a * 100); }
+    function fromCents(c) { const v = Math.round(c) / 100; return v === 0 ? 0 : v; }
+    function isValidCalendarDate(y, m, d) {
+      if (y < 1970 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return false;
+      const dt = new Date(Date.UTC(y, m - 1, d));
+      return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+    }
+    function validDateISO(v) {
+      if (typeof v !== 'string' || !v) return null;
+      const d = new Date(v);
+      if (Number.isNaN(d.getTime())) return null;
+      const y = d.getUTCFullYear();
+      if (y < 1969 || y > 2101) return null;
+      // 拦截 2026-02-31 这类被引擎溢出/NaN 的日期：字符串里的年月日必须真实存在
+      const m = v.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+      if (m && !isValidCalendarDate(Number(m[1]), Number(m[2]), Number(m[3]))) return null;
+      return v;
+    }
+    function cleanId(v) {
+      const t = safeStr(v, 80).replace(/[^A-Za-z0-9_\-]/g, '');
+      return t || uid();
+    }
+    function cleanExpense(e) {
+      if (!e || typeof e !== 'object' || Array.isArray(e)) return null;
+      const type = ['expense', 'income', 'transfer'].includes(e.type) ? e.type : null;
+      if (!type) return null;
+      const amount = safeAmount(e.amount);
+      const occurred_at = validDateISO(safeStr(e.occurred_at, 40));
+      if (amount === null || !occurred_at) return null;
+      return {
+        id: cleanId(e.id),
+        occurred_at,
+        type,
+        category: safeStr(e.category, 40).trim() || (type === 'income' ? '收入' : type === 'transfer' ? '转账' : '其他'),
+        amount,
+        account: safeStr(e.account, 60).trim() || '微信',
+        transfer_to: type === 'transfer' ? safeStr(e.transfer_to, 60).trim() : '',
+        trip: safeStr(e.trip, 60).trim(),
+        reimbursed: e.reimbursed === true,
+        note: safeStr(e.note, 500),
+        raw_text: safeStr(e.raw_text, 120)
+      };
+    }
+    function sanitizeState(parsed) {
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('invalid');
+      if (Number(parsed.schemaVersion) > SCHEMA_VERSION) throw new Error('schema-too-new');
+      if (!Array.isArray(parsed.expenses)) throw new Error('invalid');
+      const cleanList = (arr, fn) => (Array.isArray(arr) ? arr.map(fn).filter(Boolean) : []);
+      const out = {
+        expenses: cleanList(parsed.expenses, cleanExpense),
+        budgets: cleanList(parsed.budgets, b => {
+          if (!b || typeof b !== 'object') return null;
+          const limit = safeAmount(b.monthly_limit);
+          const category = safeStr(b.category, 40).trim();
+          return category && limit !== null ? { category, monthly_limit: limit } : null;
+        }),
+        recurring: cleanList(parsed.recurring, r => {
+          if (!r || typeof r !== 'object') return null;
+          const amount = safeAmount(r.amount);
+          const day = Math.trunc(Number(r.day_of_month));
+          if (amount === null || amount <= 0 || !(day >= 1 && day <= 31)) return null;
+          const type = r.type === 'income' ? 'income' : 'expense';
+          const lem = safeStr(r.last_executed_month, 7);
+          return {
+            id: cleanId(r.id),
+            name: safeStr(r.name, 60).trim() || '周期账单',
+            type,
+            category: type === 'income' ? '收入' : (safeStr(r.category, 40).trim() || '其他'),
+            amount,
+            account: safeStr(r.account, 60).trim() || '微信',
+            day_of_month: day,
+            note: safeStr(r.note, 300),
+            enabled: r.enabled !== false,
+            last_executed_month: /^\d{4}-\d{2}$/.test(lem) ? lem : ''
+          };
+        }),
+        balances: cleanList(parsed.balances, b => {
+          if (!b || typeof b !== 'object') return null;
+          const initial = safeSignedAmount(b.initial_balance);
+          const asOf = validDateISO(safeStr(b.as_of, 40));
+          const account = safeStr(b.account, 60).trim();
+          return account && initial !== null && asOf ? { account, initial_balance: initial, as_of: asOf } : null;
+        }),
+        backups: cleanList(parsed.backups, b => {
+          if (!b || typeof b !== 'object') return null;
+          const created = validDateISO(safeStr(b.created_at, 40));
+          if (!created) return null;
+          return {
+            created_at: created,
+            count: Math.max(0, Math.trunc(Number(b.count) || 0)),
+            note: safeStr(b.note, 80)
+          };
+        }).slice(0, 30)
+      };
+      const dropped = parsed.expenses.length - out.expenses.length;
+      return { state: out, dropped };
+    }
+    function tryWriteState(next) {
+      try {
+        const raw = JSON.stringify(next);
+        localStorage.setItem(STORAGE_KEY, raw);
+        lastPersistedRaw = raw;
+        return true;
+      } catch (e) { return false; }
+    }
+    function commitState(next) {
+      if (!tryWriteState(next)) return false;
+      state = next;
+      return true;
+    }
+    function storageUsage() {
+      let bytes = 0;
+      try {
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          const v = localStorage.getItem(k) || '';
+          bytes += (k.length + v.length) * 2;
+        }
+      } catch (e) {}
+      return { bytes, pct: Math.min(100, bytes / (5 * 1024 * 1024) * 100) };
+    }
+    function recordExport(note, count) {
+      try { localStorage.setItem(LAST_EXPORT_KEY, new Date().toISOString()); } catch (e) {}
+      state.backups.unshift({ created_at: new Date().toISOString(), count: Math.max(0, Math.trunc(count || 0)), note });
+      state.backups = state.backups.slice(0, 30);
+      saveState();
+    }
+    function exportJsonPayload() {
+      return JSON.stringify({ schemaVersion: SCHEMA_VERSION, exportedAt: new Date().toISOString(), ...state }, null, 2);
+    }
+
+    const EXPENSE_CATEGORIES = ['餐饮', '交通', '住宿', '日用', '居住', '医疗', '娱乐', '学习', '出差', '其他'];
+    const DEFAULT_ACCOUNTS = ['微信', '支付宝', '银行卡', '现金'];
+    // 淡雅蓝青图表色板
+    const CHART_COLORS = ['#3B82F6', '#0EA5E9', '#06B6D4', '#14B8A6', '#60A5FA', '#F59E0B', '#F43F5E', '#38BDF8', '#2DD4BF', '#94A3B8'];
+
+    const CATEGORY_META = Object.freeze(Object.assign(Object.create(null), {
+      '餐饮': { bg: 'bg-orange-500/12 text-orange-600 dark:text-orange-400', svg: '<path d="M7 4v7a2.5 2.5 0 0 0 5 0V4M9.5 4v16M16.5 4v16M16.5 4c2 0 3 2 3 5s-1 4-3 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>' },
+      '交通': { bg: 'bg-sky-500/12 text-sky-600 dark:text-sky-400', svg: '<rect x="5" y="4.5" width="14" height="12" rx="3.5" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="1.8"/><path d="M5.5 11.5h13M8 19.5l1.5-3M16 19.5l-1.5-3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="8.5" cy="14" r="0.9" fill="currentColor"/><circle cx="15.5" cy="14" r="0.9" fill="currentColor"/>' },
+      '住宿': { bg: 'bg-cyan-500/12 text-cyan-600 dark:text-cyan-400', svg: '<path d="M3.5 18v-7.5A1.5 1.5 0 0 1 5 9h14a1.5 1.5 0 0 1 1.5 1.5V18M3.5 15h17M6.5 9V7.5A1.5 1.5 0 0 1 8 6h3a1.5 1.5 0 0 1 1.5 1.5V9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>' },
+      '日用': { bg: 'bg-teal-500/12 text-teal-600 dark:text-teal-400', svg: '<path d="M6 8h12l-1 11.5a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 7 19.5L6 8Z" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M9 8V6.5a3 3 0 0 1 6 0V8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>' },
+      '居住': { bg: 'bg-blue-500/12 text-blue-600 dark:text-blue-400', svg: '<path d="M4 10.5L12 4l8 6.5V19a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19v-8.5Z" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M9.5 20.5v-5.5h5v5.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>' },
+      '医疗': { bg: 'bg-rose-500/12 text-rose-600 dark:text-rose-400', svg: '<rect x="4" y="4" width="16" height="16" rx="4.5" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="1.8"/><path d="M12 8.2v7.6M8.2 12h7.6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>' },
+      '娱乐': { bg: 'bg-amber-500/14 text-amber-600 dark:text-amber-400', svg: '<path d="M12 3.8l2.2 4.5 5 .7-3.6 3.5.9 5-4.5-2.4-4.5 2.4.9-5L4.8 9l5-.7L12 3.8Z" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>' },
+      '学习': { bg: 'bg-sky-600/12 text-sky-700 dark:text-sky-300', svg: '<path d="M4.5 6.5A2.5 2.5 0 0 1 7 4h11.5v15.5H7a2.5 2.5 0 0 0-2.5 2V6.5Z" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M8.5 8.5h6M8.5 12h4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>' },
+      '出差': { bg: 'bg-blue-500/12 text-blue-600 dark:text-sky-400', svg: '<rect x="5" y="7" width="14" height="12" rx="3.5" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="1.8"/><path d="M9.5 7V5.5A1.5 1.5 0 0 1 11 4h2a1.5 1.5 0 0 1 1.5 1.5V7M9.5 11v4M14.5 11v4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>' },
+      '收入': { bg: 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-400', svg: '<circle cx="12" cy="12" r="8.5" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="1.8"/><path d="M12 8v8M9.5 10.5L12 8l2.5 2.5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>' },
+      '转账': { bg: 'bg-slate-500/12 text-slate-600 dark:text-slate-300', svg: '<path d="M7 16l-3-3 3-3M4 13h11M17 8l3 3-3 3M20 11H9" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>' },
+      '其他': { bg: 'bg-slate-500/12 text-slate-600 dark:text-slate-300', svg: '<circle cx="7" cy="12" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="17" cy="12" r="1.5" fill="currentColor"/>' }
+    }));
+
+    function getCategoryMeta(cat) {
+      return Object.hasOwn(CATEGORY_META, cat) ? CATEGORY_META[cat] : CATEGORY_META['其他'];
+    }
+
+    const shanghaiFormatter = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Shanghai',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false
+    });
+
+    function toShanghaiParts(input) {
+      const d = input instanceof Date ? input : new Date(input);
+      if (Number.isNaN(d.getTime())) return null;
+      const parts = {};
+      shanghaiFormatter.formatToParts(d).forEach(p => { if (p.type !== 'literal') parts[p.type] = p.value; });
+      const hour = parts.hour === '24' ? '00' : parts.hour;
+      return {
+        year: parts.year,
+        month: parts.month,
+        day: parts.day,
+        hour,
+        minute: parts.minute,
+        second: parts.second,
+        ym: `${parts.year}-${parts.month}`,
+        ymd: `${parts.year}-${parts.month}-${parts.day}`,
+        display: `${parts.year}-${parts.month}-${parts.day} ${hour}:${parts.minute}`,
+        inputLocal: `${parts.year}-${parts.month}-${parts.day}T${hour}:${parts.minute}`
+      };
+    }
+
+    function shanghaiLocalToISO(localStr) {
+      if (!localStr) return new Date().toISOString();
+      const base = localStr.length === 16 ? `${localStr}:00` : localStr;
+      return `${base}+08:00`;
+    }
+
+    function nowShanghaiParts() {
+      return toShanghaiParts(new Date());
+    }
+
+    function formatMoney(num) {
+      if (ui.privacyMode) return '¥****';
+      let n = Number(num);
+      if (!Number.isFinite(n)) n = 0;
+      n = Math.round(n * 100) / 100;
+      if (n === 0) n = 0;
+      return `¥${n.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    }
+
+    function uid() {
+      return `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    }
+
+    // =========================================================================
+    // 2. 应用状态与本地存储（localStorage）
+    // =========================================================================
+    let state = {
+      expenses: [],
+      budgets: [],
+      recurring: [],
+      balances: [],
+      backups: []
+    };
+
+    const ui = {
+      activeTab: 'overview',
+      ovRange: 'month',
+      ovMonth: nowShanghaiParts().ym,
+      ovYear: nowShanghaiParts().year,
+      ovTrip: '',
+      ovAccount: '',
+      dfType: '',
+      dfCategory: '',
+      dfAccount: '',
+      dfReimbursed: '',
+      dfKeyword: '',
+      showAllRecords: false,
+      calMonth: nowShanghaiParts().ym,
+      calSelectedDay: nowShanghaiParts().ymd,
+      tripFilterName: '',
+      tripFilterStatus: '',
+      balLedgerAccount: '',
+      modalType: 'expense',
+      privacyMode: false,
+      confirmCallback: null
+    };
+
+    let categoryChart = null;
+
+    function loadState() {
+      let raw = null;
+      try {
+        raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          state = sanitizeState(parsed).state;
+          lastPersistedRaw = raw;
+        }
+      } catch (e) {
+        if (raw) { try { localStorage.setItem(CORRUPT_KEY, raw); } catch (e2) {} }
+        state = { expenses: [], budgets: [], recurring: [], balances: [], backups: [] };
+        setTimeout(() => showToast('本地数据损坏，已隔离备份原始数据，请用 JSON 备份恢复', 'error'), 600);
+      }
+    }
+
+    function saveState() {
+      if (tryWriteState(state)) return true;
+      showToast('保存失败：本地存储可能已满，正在回滚到上次保存状态', 'error');
+      const snapshot = exportJsonPayload();
+      openConfirm('本地存储写入失败（可能空间已满）。点「确定」立即导出当前数据 JSON 备份；随后将回滚到上次成功保存的状态。', () => {
+        downloadTextFile('ledger_emergency_backup.json', snapshot, 'application/json;charset=utf-8');
+      });
+      if (lastPersistedRaw) {
+        try { state = sanitizeState(JSON.parse(lastPersistedRaw)).state; } catch (e) {}
+      }
+      return false;
+    }
+
+    // =========================================================================
+    // 3. Toast & 确认弹窗 & 主题
+    // =========================================================================
+    function showToast(msg, type = 'success') {
+      const container = document.getElementById('toast-container');
+      const div = document.createElement('div');
+      const color = type === 'error'
+        ? 'bg-rose-600 text-white'
+        : type === 'info'
+          ? 'bg-slate-800 text-white dark:bg-slate-700'
+          : 'bg-slate-900/90 text-white dark:bg-sky-500/90 backdrop-blur-md';
+      div.className = `toast-enter pointer-events-none px-4 py-2.5 rounded-full shadow-lg text-xs font-medium flex items-center gap-2 ${color}`;
+      div.textContent = (type === 'error' ? '⚠️ ' : type === 'info' ? 'ℹ️ ' : '✓ ') + msg;
+      while (container.children.length >= 3) container.firstChild.remove();
+      container.appendChild(div);
+      setTimeout(() => {
+        div.style.opacity = '0';
+        div.style.transition = 'opacity 0.25s';
+        setTimeout(() => div.remove(), 250);
+      }, 2800);
+    }
+
+    function openConfirm(message, onOk) {
+      document.getElementById('confirm-message').textContent = message;
+      ui.confirmCallback = onOk;
+      document.getElementById('confirm-modal').classList.remove('hidden');
+    }
+
+    function initTheme() {
+      let theme = 'light';
+      try {
+        theme = localStorage.getItem(THEME_KEY) || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+      } catch (e) {}
+      applyTheme(theme);
+    }
+
+    function applyTheme(theme) {
+      const isDark = theme === 'dark';
+      document.documentElement.classList.toggle('dark', isDark);
+      document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
+      document.getElementById('theme-toggle-btn').innerHTML = isDark
+        ? '<svg class="w-4 h-4 text-amber-400" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="4.2" fill="currentColor" fill-opacity="0.25" stroke="currentColor" stroke-width="1.9"/><path d="M12 3V5M12 19V21M4.9 4.9L6.3 6.3M17.7 17.7L19.1 19.1M3 12H5M19 12H21M4.9 19.1L6.3 17.7M17.7 6.3L19.1 4.9" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>'
+        : '<svg class="w-4 h-4 text-[#0284C7]" viewBox="0 0 24 24" fill="none"><path d="M19.5 14.2A7.5 7.5 0 0 1 9.8 4.5A7.5 7.5 0 1 0 19.5 14.2Z" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/><path d="M16.5 5.2V7.2M15.5 6.2H17.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+      const meta = document.querySelector('meta[name="theme-color"]');
+      if (meta) meta.setAttribute('content', isDark ? '#070B12' : '#F2F7FB');
+      try { localStorage.setItem(THEME_KEY, theme); } catch (e) {}
+    }
+
+    function initPrivacy() {
+      try {
+        ui.privacyMode = localStorage.getItem(PRIVACY_KEY) === '1';
+      } catch (e) { ui.privacyMode = false; }
+      updatePrivacyBtn();
+    }
+
+    function updatePrivacyBtn() {
+      const btn = document.getElementById('privacy-toggle-btn');
+      if (!btn) return;
+      btn.innerHTML = ui.privacyMode
+        ? '<svg class="w-4 h-4 text-[#0284C7] dark:text-sky-400" viewBox="0 0 24 24" fill="none"><path d="M3.5 3.5L20.5 20.5" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"/><path d="M10.4 5.7A9.6 9.6 0 0 1 12 5.5C16 5.5 19.5 7.8 21.5 12A13 13 0 0 1 18.2 16M6.3 7.7A13.5 13.5 0 0 0 2.5 12C4.5 16.2 8 18.5 12 18.5A9.4 9.4 0 0 0 15.2 17.9" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+        : '<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none"><path d="M2.5 12C4.5 7.8 8 5.5 12 5.5C16 5.5 19.5 7.8 21.5 12C19.5 16.2 16 18.5 12 18.5C8 18.5 4.5 16.2 2.5 12Z" stroke="currentColor" stroke-width="1.85" stroke-linejoin="round"/><circle cx="12" cy="12" r="2.8" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.85"/></svg>';
+      btn.title = ui.privacyMode ? '已开启隐私模式（点击显示金额）' : '切换隐私模式（隐藏/显示金额）';
+    }
+
+    // =========================================================================
+    // 4. 核心计算逻辑
+    // =========================================================================
+    function getAllAccounts() {
+      const set = new Set(DEFAULT_ACCOUNTS);
+      state.expenses.forEach(e => {
+        if (typeof e.account === 'string' && e.account) set.add(e.account);
+        if (typeof e.transfer_to === 'string' && e.transfer_to) set.add(e.transfer_to);
+      });
+      state.balances.forEach(b => { if (typeof b.account === 'string' && b.account) set.add(b.account); });
+      return Array.from(set);
+    }
+
+    function getAllTrips() {
+      const set = new Set();
+      state.expenses.forEach(e => { if (typeof e.trip === 'string' && e.trip.trim()) set.add(e.trip.trim()); });
+      return Array.from(set).sort();
+    }
+
+    function getAllYears() {
+      const set = new Set([nowShanghaiParts().year]);
+      state.expenses.forEach(e => {
+        const p = toShanghaiParts(e.occurred_at);
+        if (p) set.add(p.year);
+      });
+      return Array.from(set).sort().reverse();
+    }
+
+    function computeAccountBalances() {
+      const accounts = getAllAccounts();
+      const balMap = new Map();
+      state.balances.forEach(b => { if (typeof b.account === 'string') balMap.set(b.account, b); });
+      return accounts.map(acc => {
+        const anchor = balMap.get(acc) || null;
+        const anchorTime = anchor ? new Date(anchor.as_of).getTime() : -Infinity;
+        const initialCents = anchor ? signedCentsOf(anchor.initial_balance) : 0;
+        let deltaCents = 0;
+        state.expenses.forEach(e => {
+          const t = new Date(e.occurred_at).getTime();
+          if (Number.isNaN(t) || t < anchorTime) return;
+          const c = centsOf(e.amount);
+          if (e.type === 'income' && e.account === acc) deltaCents += c;
+          else if (e.type === 'expense' && e.account === acc) deltaCents -= c;
+          else if (e.type === 'transfer') {
+            if (e.account === acc) deltaCents -= c;
+            if (e.transfer_to === acc) deltaCents += c;
+          }
+        });
+        return {
+          account: acc,
+          initial_balance: fromCents(initialCents),
+          as_of: anchor ? anchor.as_of : null,
+          delta: fromCents(deltaCents),
+          current: fromCents(initialCents + deltaCents)
+        };
+      });
+    }
+
+    function monthAdd(ym, n) {
+      const [y, m] = ym.split('-').map(Number);
+      const idx = y * 12 + (m - 1) + n;
+      return `${Math.floor(idx / 12)}-${String(idx % 12 + 1).padStart(2, '0')}`;
+    }
+    function executeRecurring(forceAll = false, silent = false) {
+      const now = nowShanghaiParts();
+      const currentMonth = now.ym;
+      const currentDay = Number(now.day);
+      let count = 0;
+      const next = JSON.parse(JSON.stringify(state));
+      next.recurring.forEach(rule => {
+        if (!rule.enabled) return;
+        const amount = safeAmount(rule.amount);
+        if (amount === null || amount <= 0) return;
+        let months = [];
+        if (/^\d{4}-\d{2}$/.test(rule.last_executed_month || '')) {
+          let cursor = monthAdd(rule.last_executed_month, 1);
+          while (cursor <= currentMonth && months.length < 12) { months.push(cursor); cursor = monthAdd(cursor, 1); }
+          if (months.length === 0 && forceAll) {
+            const exists = next.expenses.some(e => typeof e.note === 'string' && e.note.startsWith(`[周期] ${rule.name}`) && toShanghaiParts(e.occurred_at)?.ym === currentMonth);
+            if (!exists) months = [currentMonth];
+          }
+        } else if (forceAll || currentDay >= Math.min(Number(rule.day_of_month) || 1, 28)) {
+          months = [currentMonth];
+        }
+        months.forEach(ym => {
+          if (ym === currentMonth && !forceAll) {
+            const [yy, mm] = ym.split('-').map(Number);
+            const dim = new Date(yy, mm, 0).getDate();
+            if (currentDay < Math.min(Number(rule.day_of_month) || 1, dim)) return;
+          }
+          const [yy, mm] = ym.split('-').map(Number);
+          const dim = new Date(yy, mm, 0).getDate();
+          const day = Math.min(Math.max(1, Number(rule.day_of_month) || 1), dim);
+          next.expenses.push({
+            id: uid(),
+            occurred_at: `${ym}-${String(day).padStart(2, '0')}T09:00:00+08:00`,
+            type: rule.type,
+            category: rule.type === 'income' ? '收入' : (rule.category || '其他'),
+            amount,
+            account: rule.account || '微信',
+            transfer_to: '',
+            trip: '',
+            reimbursed: false,
+            note: rule.note ? `[周期] ${rule.name} - ${rule.note}` : `[周期] ${rule.name}`,
+            raw_text: ''
+          });
+          rule.last_executed_month = ym;
+          count++;
+        });
+      });
+      if (count > 0) {
+        if (!commitState(next)) { showToast('周期账单入账保存失败，已回滚', 'error'); return 0; }
+        showToast(`周期账单已自动入账 ${count} 笔`);
+      } else if (!silent) {
+        showToast('暂无到期未执行的周期账单', 'info');
+      }
+      return count;
+    }
+
+    // =========================================================================
+    // 5. 数据同步下拉选项
+    // =========================================================================
+    function syncDatalistsAndSelects() {
+      const accounts = getAllAccounts();
+      const trips = getAllTrips();
+      const years = getAllYears();
+
+      document.getElementById('account-datalist').innerHTML = accounts.map(a => `<option value="${escapeHtml(a)}"></option>`).join('');
+      document.getElementById('trip-datalist').innerHTML = trips.map(t => `<option value="${escapeHtml(t)}"></option>`).join('');
+
+      if (!years.includes(ui.ovYear)) ui.ovYear = years[0];
+      if (!trips.includes(ui.ovTrip)) ui.ovTrip = '';
+      if (!trips.includes(ui.tripFilterName)) ui.tripFilterName = '';
+      if (!accounts.includes(ui.ovAccount)) ui.ovAccount = '';
+      if (!accounts.includes(ui.dfAccount)) ui.dfAccount = '';
+      if (!accounts.includes(ui.balLedgerAccount)) ui.balLedgerAccount = '';
+      const fillYearSelect = (id, current) => {
+        const el = document.getElementById(id);
+        el.innerHTML = years.map(y => `<option value="${y}">${y} 年</option>`).join('');
+        el.value = years.includes(current) ? current : years[0];
+      };
+      fillYearSelect('ov-year-picker', ui.ovYear);
+      fillYearSelect('export-year', nowShanghaiParts().year);
+
+      const fillTripSelect = (id, current, allLabel) => {
+        const el = document.getElementById(id);
+        el.innerHTML = `<option value="">${allLabel}</option>` + trips.map(t => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`).join('');
+        el.value = trips.includes(current) ? current : '';
+      };
+      fillTripSelect('ov-trip-filter', ui.ovTrip, '全部出差状态');
+      fillTripSelect('trip-filter-name', ui.tripFilterName, '全部出差');
+      fillTripSelect('export-trip', '', '选择出差标签');
+
+      const fillAccSelect = (id, current) => {
+        const el = document.getElementById(id);
+        el.innerHTML = `<option value="">全部账户</option>` + accounts.map(a => `<option value="${escapeHtml(a)}">${escapeHtml(a)}</option>`).join('');
+        el.value = accounts.includes(current) ? current : '';
+      };
+      fillAccSelect('ov-account-filter', ui.ovAccount);
+      fillAccSelect('df-account', ui.dfAccount);
+      fillAccSelect('bal-ledger-account', ui.balLedgerAccount);
+
+      const dfCat = document.getElementById('df-category');
+      const allCats = [...EXPENSE_CATEGORIES, '收入', '转账'];
+      dfCat.innerHTML = `<option value="">全部分类</option>` + allCats.map(c => `<option value="${c}">${c}</option>`).join('');
+      dfCat.value = ui.dfCategory;
+
+      const bCat = document.getElementById('budget-category');
+      if (!bCat.options.length) {
+        bCat.innerHTML = `<option value="__TOTAL__">📌 月度总预算</option>` + EXPENSE_CATEGORIES.map(c => `<option value="${c}">${c}</option>`).join('');
+      }
+      syncRecurringCategorySelect();
+    }
+
+    function syncRecurringCategorySelect() {
+      const type = document.getElementById('rec-type').value;
+      const sel = document.getElementById('rec-category');
+      if (type === 'income') {
+        sel.innerHTML = `<option value="收入">收入</option>`;
+      } else {
+        sel.innerHTML = EXPENSE_CATEGORIES.map(c => `<option value="${c}">${c}</option>`).join('');
+      }
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+    }
+
+    // =========================================================================
+    // 6. TAB 1 渲染：总览与图表
+    // =========================================================================
+    function getPreviousPeriod(range, monthStr, yearStr) {
+      if (range === 'month') {
+        if (!/^\d{4}-\d{2}$/.test(monthStr || '')) return null;
+        const [y, m] = monthStr.split('-').map(Number);
+        const prevY = m === 1 ? y - 1 : y;
+        const prevM = m === 1 ? 12 : m - 1;
+        return `${prevY}-${String(prevM).padStart(2, '0')}`;
+      }
+      if (range === 'year') return String(Number(yearStr) - 1);
+      return null;
+    }
+
+    function matchTopFilter(e, range, monthStr, yearStr) {
+      const p = toShanghaiParts(e.occurred_at);
+      if (!p) {
+        if (range !== 'all') return false;
+        if (ui.ovTrip && e.trip !== ui.ovTrip) return false;
+        if (ui.ovAccount && e.account !== ui.ovAccount && e.transfer_to !== ui.ovAccount) return false;
+        return true;
+      }
+      if (range === 'month' && p.ym !== monthStr) return false;
+      if (range === 'year' && p.year !== yearStr) return false;
+      if (ui.ovTrip && e.trip !== ui.ovTrip) return false;
+      if (ui.ovAccount && e.account !== ui.ovAccount && e.transfer_to !== ui.ovAccount) return false;
+      return true;
+    }
+
+    function renderOverview() {
+      document.querySelectorAll('.ov-range-btn').forEach(btn => {
+        const active = btn.dataset.range === ui.ovRange;
+        btn.className = `ov-range-btn px-3 py-1.5 rounded-full text-xs whitespace-nowrap transition-all cursor-pointer ${
+          active
+            ? 'lg-btn font-semibold text-[#0284C7] dark:text-sky-300'
+            : 'font-medium text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+        }`;
+      });
+      document.getElementById('ov-month-picker').classList.toggle('hidden', ui.ovRange !== 'month');
+      document.getElementById('ov-year-picker').classList.toggle('hidden', ui.ovRange !== 'year');
+      document.getElementById('ov-month-picker').value = ui.ovMonth;
+      document.getElementById('load-demo-btn').classList.toggle('hidden', state.expenses.length > 0);
+
+      const now = nowShanghaiParts();
+      const filtered = state.expenses
+        .filter(e => matchTopFilter(e, ui.ovRange, ui.ovMonth, ui.ovYear))
+        .sort((a, b) => new Date(b.occurred_at) - new Date(a.occurred_at));
+
+      const todayExpense = fromCents(state.expenses
+        .filter(e => e.type === 'expense' && toShanghaiParts(e.occurred_at)?.ymd === now.ymd)
+        .reduce((s, e) => s + centsOf(e.amount), 0));
+
+      let expC = 0, incC = 0, trC = 0;
+      filtered.forEach(e => {
+        const c = centsOf(e.amount);
+        if (e.type === 'expense') expC += c;
+        else if (e.type === 'income') incC += c;
+        else if (e.type === 'transfer') trC += c;
+      });
+      const periodExpense = fromCents(expC), periodIncome = fromCents(incC), periodTransfer = fromCents(trC);
+      const net = periodIncome - periodExpense;
+
+      let momText = '—';
+      let momClass = 'text-slate-400';
+      const prevKey = getPreviousPeriod(ui.ovRange, ui.ovMonth, ui.ovYear);
+      if (prevKey) {
+        const prevExpense = fromCents(state.expenses
+          .filter(e => e.type === 'expense' && matchTopFilter(e, ui.ovRange, prevKey, prevKey))
+          .reduce((s, e) => s + centsOf(e.amount), 0));
+        if (prevExpense > 0) {
+          const pct = ((periodExpense - prevExpense) / prevExpense) * 100;
+          momText = `${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%`;
+          momClass = pct > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400';
+        }
+      }
+
+      const totalAssets = fromCents(computeAccountBalances().reduce((s, b) => s + signedCentsOf(b.current), 0));
+
+      document.getElementById('kpi-today').textContent = formatMoney(todayExpense);
+      document.getElementById('kpi-expense').textContent = formatMoney(periodExpense);
+      document.getElementById('kpi-income').textContent = formatMoney(periodIncome);
+      const netEl = document.getElementById('kpi-net');
+      netEl.textContent = ui.privacyMode ? '¥****' : `${net >= 0 ? '+' : '-'}${formatMoney(Math.abs(net))}`;
+      netEl.className = `text-base sm:text-lg font-bold tracking-[-0.02em] tabular-nums mt-0.5 ${net >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`;
+      document.getElementById('kpi-transfer').textContent = formatMoney(periodTransfer);
+      document.getElementById('kpi-count').textContent = `${filtered.length} 笔`;
+      const momEl = document.getElementById('kpi-mom');
+      momEl.textContent = momText;
+      momEl.className = `text-base sm:text-lg font-bold tracking-[-0.02em] tabular-nums mt-0.5 truncate ${momClass}`;
+      document.getElementById('kpi-assets').textContent = formatMoney(totalAssets);
+
+      renderOverviewBudgets(now);
+
+      const catMap = new Map();
+      filtered.filter(e => e.type === 'expense').forEach(e => {
+        const c = typeof e.category === 'string' && e.category ? e.category : '其他';
+        if (!catMap.has(c)) catMap.set(c, { category: c, cents: 0, count: 0 });
+        const item = catMap.get(c);
+        item.cents += centsOf(e.amount);
+        item.count += 1;
+      });
+      const catList = Array.from(catMap.values()).map(x => ({ category: x.category, amount: fromCents(x.cents), count: x.count })).sort((a, b) => b.amount - a.amount);
+
+      renderDonutChart(catList);
+      renderCategoryRank(catList, periodExpense);
+      renderTop5(filtered);
+      renderAccountSummary(filtered);
+      renderDetailTable(filtered);
+    }
+
+    function renderOverviewBudgets(now) {
+      const thisMonthExpenses = state.expenses.filter(e => e.type === 'expense' && toShanghaiParts(e.occurred_at)?.ym === now.ym);
+      const totalUsedCents = thisMonthExpenses.reduce((s, e) => s + centsOf(e.amount), 0);
+      const totalUsed = fromCents(totalUsedCents);
+
+      const totalBudget = state.budgets.find(b => b.category === '__TOTAL__');
+      const banner = document.getElementById('daily-allowance-banner');
+      if (totalBudget && Number(totalBudget.monthly_limit) > 0) {
+        const daysInMonth = new Date(Number(now.year), Number(now.month), 0).getDate();
+        const remainDays = Math.max(1, daysInMonth - Number(now.day) + 1);
+        const remainBudget = Number(totalBudget.monthly_limit) - totalUsed;
+        const daily = Math.max(0, remainBudget / remainDays);
+        document.getElementById('daily-allowance-value').textContent = formatMoney(daily);
+        document.getElementById('daily-allowance-meta').textContent = `本月剩余 ${remainDays} 天 · 预算剩余 ${formatMoney(remainBudget)}`;
+        banner.classList.remove('hidden');
+      } else {
+        banner.classList.add('hidden');
+      }
+
+      const container = document.getElementById('ov-budget-list');
+      if (state.budgets.length === 0) {
+        container.innerHTML = `<p class="text-xs text-slate-400">暂未设置月度预算，可点击右上角「管理预算」配置。</p>`;
+        return;
+      }
+
+      const sorted = [...state.budgets].sort((a, b) => (a.category === '__TOTAL__' ? -1 : b.category === '__TOTAL__' ? 1 : 0));
+      container.innerHTML = sorted.map(b => {
+        const usedCents = b.category === '__TOTAL__'
+          ? totalUsedCents
+          : thisMonthExpenses.filter(e => e.category === b.category).reduce((s, e) => s + centsOf(e.amount), 0);
+        const limitCents = centsOf(b.monthly_limit);
+        const used = fromCents(usedCents);
+        const limit = fromCents(limitCents);
+        const remain = fromCents(limitCents - usedCents);
+        const pct = limitCents > 0 ? (usedCents / limitCents) * 100 : (usedCents > 0 ? 100 : 0);
+        const over = usedCents > limitCents;
+        const label = b.category === '__TOTAL__' ? '📌 月度总预算' : escapeHtml(b.category);
+        const barColor = over ? 'from-rose-500 to-rose-600' : pct > 80 ? 'from-amber-400 to-amber-500' : 'from-[#3B82F6] via-[#0EA5E9] to-[#14B8A6]';
+
+        return `
+          <div class="space-y-1.5">
+            <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span class="font-semibold">${label}</span>
+              <span class="tabular-nums ${over ? 'text-rose-600 dark:text-rose-400 font-semibold' : 'text-slate-500 dark:text-slate-400'}">
+                ${formatMoney(used)} / ${formatMoney(limit)}
+                <span class="ml-1 px-2 py-0.5 rounded-full text-[11px] font-semibold ${over ? 'bg-rose-500/10 text-rose-600' : 'bg-sky-500/12 text-sky-700 dark:text-sky-300'}">${ui.privacyMode ? '***' : pct.toFixed(0) + '%'}</span>
+                · ${over ? `超支 ${formatMoney(Math.abs(remain))}` : `剩余 ${formatMoney(remain)}`}
+              </span>
+            </div>
+            <div class="h-2 rounded-full bg-slate-200/70 dark:bg-white/[0.07] overflow-hidden">
+              <div class="h-full rounded-full bg-gradient-to-r ${barColor} transition-all duration-500" style="width:${Math.min(100, pct)}%"></div>
+            </div>
+          </div>`;
+      }).join('');
+    }
+
+    function renderDonutChart(catList) {
+      const emptyEl = document.getElementById('donut-empty');
+      const canvas = document.getElementById('category-donut-chart');
+      if (categoryChart) { categoryChart.destroy(); categoryChart = null; }
+
+      if (catList.length === 0) {
+        emptyEl.classList.remove('hidden');
+        return;
+      }
+      emptyEl.classList.add('hidden');
+
+      const isDark = document.documentElement.classList.contains('dark');
+      categoryChart = new Chart(canvas, {
+        type: 'doughnut',
+        data: {
+          labels: catList.map(c => c.category),
+          datasets: [{
+            data: catList.map(c => Number(c.amount.toFixed(2))),
+            backgroundColor: catList.map((_, i) => CHART_COLORS[i % CHART_COLORS.length]),
+            borderWidth: 3,
+            borderRadius: 6,
+            borderColor: isDark ? '#161A24' : '#ffffff'
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          cutout: '66%',
+          plugins: {
+            legend: {
+              position: 'right',
+              labels: { color: isDark ? '#cbd5e1' : '#475569', usePointStyle: true, pointStyle: 'circle', padding: 14, font: { size: 11, weight: '500' } }
+            },
+            tooltip: {
+              padding: 10,
+              cornerRadius: 12,
+              callbacks: {
+                label: (ctx) => ` ${ctx.label}: ${formatMoney(ctx.raw)}`
+              }
+            }
+          },
+          onClick: (_, elements) => {
+            if (elements.length > 0) {
+              const cat = catList[elements[0].index].category;
+              jumpToDetailFilter({ category: cat, type: 'expense' });
+            }
+          }
+        }
+      });
+    }
+
+    function renderCategoryRank(catList, totalExpense) {
+      const el = document.getElementById('ov-category-rank');
+      if (catList.length === 0) {
+        el.innerHTML = `<div class="py-10 text-center text-xs text-slate-400">本期暂无支出记录</div>`;
+        return;
+      }
+      el.innerHTML = catList.map((c, idx) => {
+        const pct = totalExpense > 0 ? (c.amount / totalExpense) * 100 : 0;
+        const color = CHART_COLORS[idx % CHART_COLORS.length];
+        return `
+          <button type="button" data-rank-cat="${escapeHtml(c.category)}" class="w-full text-left p-2.5 rounded-2xl hover:bg-slate-100/80 dark:hover:bg-white/[0.05] transition cursor-pointer">
+            <div class="flex items-center justify-between text-xs mb-1.5">
+              <span class="font-semibold flex items-center gap-2">
+                <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${color}"></span>
+                ${escapeHtml(c.category)}
+                <span class="text-slate-400 font-normal">${c.count} 笔</span>
+              </span>
+              <span class="font-semibold tabular-nums">${formatMoney(c.amount)} <span class="text-slate-400 font-normal ml-1">${ui.privacyMode ? '***' : pct.toFixed(1) + '%'}</span></span>
+            </div>
+            <div class="h-1.5 rounded-full bg-slate-200/70 dark:bg-white/[0.07] overflow-hidden">
+              <div class="h-full rounded-full transition-all duration-500" style="width:${pct}%;background:${color}"></div>
+            </div>
+          </button>`;
+      }).join('');
+
+      el.querySelectorAll('[data-rank-cat]').forEach(btn => {
+        btn.addEventListener('click', () => jumpToDetailFilter({ category: btn.dataset.rankCat, type: 'expense' }));
+      });
+    }
+
+    function renderTop5(filtered) {
+      const el = document.getElementById('ov-top5-list');
+      const top5 = filtered
+        .filter(e => e.type === 'expense')
+        .sort((a, b) => centsOf(b.amount) - centsOf(a.amount))
+        .slice(0, 5);
+      if (top5.length === 0) {
+        el.innerHTML = `<p class="text-xs text-slate-400 py-8 text-center">本期暂无支出记录</p>`;
+        return;
+      }
+      el.innerHTML = top5.map((e, i) => `
+        <button type="button" data-edit-id="${escapeHtml(e.id)}" class="w-full flex items-center justify-between p-3 rounded-2xl bg-slate-100/60 dark:bg-white/[0.04] hover:bg-slate-100 dark:hover:bg-white/[0.08] transition text-left cursor-pointer">
+          <div class="flex items-center gap-3 min-w-0">
+            <span class="w-6 h-6 rounded-full ${i === 0 ? 'bg-rose-500 text-white' : 'bg-rose-500/10 text-rose-500'} text-xs font-semibold flex items-center justify-center shrink-0">${i + 1}</span>
+            <div class="min-w-0">
+              <p class="text-xs sm:text-sm font-medium truncate">${escapeHtml(e.note || e.category)}</p>
+              <p class="text-[11px] text-slate-400 mt-0.5">${toShanghaiParts(e.occurred_at)?.ymd || ''} · ${escapeHtml(e.category)} · ${escapeHtml(e.account)}</p>
+            </div>
+          </div>
+          <span class="text-xs sm:text-sm font-semibold text-rose-600 dark:text-rose-400 tabular-nums shrink-0 ml-2">-${formatMoney(e.amount)}</span>
+        </button>`).join('');
+
+      el.querySelectorAll('[data-edit-id]').forEach(btn => {
+        btn.addEventListener('click', () => openExpenseModal(btn.dataset.editId));
+      });
+    }
+
+    function renderAccountSummary(filtered) {
+      const el = document.getElementById('ov-account-summary');
+      const map = new Map();
+      const ensure = (acc) => {
+        if (!map.has(acc)) map.set(acc, { account: acc, expC: 0, incC: 0, tinC: 0, toutC: 0, count: 0 });
+        return map.get(acc);
+      };
+      filtered.forEach(e => {
+        const acc = typeof e.account === 'string' && e.account ? e.account : '微信';
+        const c = centsOf(e.amount);
+        const item = ensure(acc);
+        if (e.type === 'expense') item.expC += c;
+        else if (e.type === 'income') item.incC += c;
+        else if (e.type === 'transfer') {
+          item.toutC += c;
+          if (typeof e.transfer_to === 'string' && e.transfer_to) {
+            const dest = ensure(e.transfer_to);
+            dest.tinC += c;
+            dest.count += 1;
+          }
+        }
+        item.count += 1;
+      });
+      const list = Array.from(map.values()).sort((a, b) => b.count - a.count);
+      if (list.length === 0) {
+        el.innerHTML = `<p class="text-xs text-slate-400 py-8 text-center">本期暂无账户流水</p>`;
+        return;
+      }
+      el.innerHTML = list.map(a => `
+        <button type="button" data-acc-sum="${escapeHtml(a.account)}" class="w-full flex items-center justify-between p-3 rounded-2xl bg-slate-100/60 dark:bg-white/[0.04] hover:bg-slate-100 dark:hover:bg-white/[0.08] transition text-left cursor-pointer">
+          <div>
+            <p class="text-xs sm:text-sm font-semibold">${escapeHtml(a.account)}</p>
+            <p class="text-[11px] text-slate-400 mt-0.5">${a.count} 笔流水</p>
+          </div>
+          <div class="text-right text-xs tabular-nums space-y-0.5">
+            <p class="font-semibold text-rose-600 dark:text-rose-400">支 -${formatMoney(fromCents(a.expC))}</p>
+            <p class="font-semibold text-emerald-600 dark:text-emerald-400">收 +${formatMoney(fromCents(a.incC))}</p>
+            ${a.tinC || a.toutC ? `<p class="text-slate-400">转入 +${formatMoney(fromCents(a.tinC))} · 转出 -${formatMoney(fromCents(a.toutC))}</p>` : ''}
+          </div>
+        </button>`).join('');
+      el.querySelectorAll('[data-acc-sum]').forEach(btn => {
+        btn.addEventListener('click', () => jumpToDetailFilter({ account: btn.dataset.accSum }));
+      });
+    }
+
+    function jumpToDetailFilter({ type = '', category = '', account = '' }) {
+      ui.dfType = type;
+      ui.dfCategory = category;
+      ui.dfAccount = account;
+      document.getElementById('df-type').value = type;
+      document.getElementById('df-category').value = category;
+      document.getElementById('df-account').value = account;
+      renderOverview();
+      document.getElementById('ov-records-section').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    function renderDetailTable(topFiltered) {
+      const kw = ui.dfKeyword.trim().toLowerCase();
+      const rows = topFiltered.filter(e => {
+        if (ui.dfType && e.type !== ui.dfType) return false;
+        if (ui.dfCategory && e.category !== ui.dfCategory) return false;
+        if (ui.dfAccount && e.account !== ui.dfAccount && e.transfer_to !== ui.dfAccount) return false;
+        if (ui.dfReimbursed === 'pending' && !(e.trip && e.type === 'expense' && !e.reimbursed)) return false;
+        if (ui.dfReimbursed === 'done' && !(e.trip && e.type === 'expense' && e.reimbursed)) return false;
+        if (kw) {
+          const hay = `${e.note || ''} ${e.category || ''} ${e.trip || ''} ${e.account || ''}`.toLowerCase();
+          if (!hay.includes(kw)) return false;
+        }
+        return true;
+      });
+
+      const limit = ui.showAllRecords ? rows.length : 20;
+      const visible = rows.slice(0, limit);
+      const tbody = document.getElementById('ov-records-tbody');
+      const mobileList = document.getElementById('ov-records-mobile');
+
+      if (mobileList) {
+        if (visible.length === 0) {
+          mobileList.innerHTML = `<div class="py-10 text-center text-xs text-slate-400">暂无符合条件的流水记录</div>`;
+        } else {
+          const todayYmd = nowShanghaiParts().ymd;
+          const yestDate = new Date(Date.now() - 86400000);
+          const yestYmd = toShanghaiParts(yestDate)?.ymd;
+          const groups = [];
+          const groupMap = new Map();
+          visible.forEach(e => {
+            const p = toShanghaiParts(e.occurred_at);
+            const dayKey = p ? p.ymd : '未知日期';
+            if (!groupMap.has(dayKey)) {
+              groupMap.set(dayKey, { dayKey, items: [], exp: 0, inc: 0 });
+              groups.push(groupMap.get(dayKey));
+            }
+            groupMap.get(dayKey).items.push(e);
+            if (e.type === 'expense') groupMap.get(dayKey).exp += centsOf(e.amount);
+            if (e.type === 'income') groupMap.get(dayKey).inc += centsOf(e.amount);
+          });
+
+          mobileList.innerHTML = groups.map(g => {
+            const dayTag = g.dayKey === todayYmd ? '今天' : g.dayKey === yestYmd ? '昨天' : '';
+            const daySummary = [
+              g.exp > 0 ? `支 ${formatMoney(fromCents(g.exp))}` : '',
+              g.inc > 0 ? `收 ${formatMoney(fromCents(g.inc))}` : ''
+            ].filter(Boolean).join(' · ');
+
+            const itemsHtml = g.items.map(e => {
+              const p = toShanghaiParts(e.occurred_at);
+              const timeHM = p ? `${p.hour}:${p.minute}` : '';
+              const meta = getCategoryMeta(e.category);
+              const amtClass = e.type === 'expense' ? 'text-rose-600 dark:text-rose-400' : e.type === 'income' ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500';
+              const prefix = e.type === 'expense' ? '-' : e.type === 'income' ? '+' : '⇄';
+              const accText = e.type === 'transfer' ? `${escapeHtml(e.account)} → ${escapeHtml(e.transfer_to || '')}` : escapeHtml(e.account);
+              const tripPill = e.trip
+                ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-medium ${e.reimbursed ? 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-400' : 'bg-amber-500/12 text-amber-600 dark:text-amber-400'}">${escapeHtml(e.trip)}${e.type === 'expense' ? (e.reimbursed ? '·已报' : '·待报') : ''}</span>`
+                : '';
+
+              return `
+                <div data-m-row-id="${escapeHtml(e.id)}" class="flex items-center justify-between gap-3 px-3.5 py-3 hover:bg-white/60 dark:hover:bg-white/[0.05] active:scale-[0.99] transition cursor-pointer">
+                  <div class="flex items-center gap-3 min-w-0">
+                    <span class="w-9 h-9 rounded-2xl ${meta.bg} flex items-center justify-center shrink-0">
+                      <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none">${meta.svg}</svg>
+                    </span>
+                    <div class="min-w-0">
+                      <div class="flex items-center gap-1.5">
+                        <p class="text-sm font-semibold text-slate-900 dark:text-white truncate">${escapeHtml(e.note || e.category)}</p>
+                        ${tripPill}
+                      </div>
+                      <p class="text-[11px] text-slate-400 mt-0.5 truncate">${escapeHtml(e.category)} · ${accText} · ${timeHM}</p>
+                    </div>
+                  </div>
+                  <div class="flex items-center gap-2 shrink-0">
+                    <span class="text-sm font-bold tabular-nums ${amtClass}">${ui.privacyMode ? '¥****' : `${prefix}${formatMoney(e.amount)}`}</span>
+                    <button type="button" data-m-del-id="${escapeHtml(e.id)}" aria-label="删除" class="w-9 h-9 rounded-full text-slate-300 hover:text-rose-500 hover:bg-rose-500/10 flex items-center justify-center transition cursor-pointer">✕</button>
+                  </div>
+                </div>`;
+            }).join('');
+
+            return `
+              <div class="space-y-1.5">
+                <div class="flex items-center justify-between px-1 text-[11px] text-slate-400">
+                  <span class="font-semibold text-slate-500 dark:text-slate-300 tabular-nums">${g.dayKey}${dayTag ? ` · ${dayTag}` : ''}</span>
+                  <span class="tabular-nums">${daySummary}</span>
+                </div>
+                <div class="rounded-2xl bg-white/55 dark:bg-white/[0.04] border border-white/75 dark:border-white/[0.08] divide-y divide-black/[0.04] dark:divide-white/[0.06] overflow-hidden">
+                  ${itemsHtml}
+                </div>
+              </div>`;
+          }).join('');
+
+          mobileList.querySelectorAll('[data-m-row-id]').forEach(rowEl => {
+            rowEl.addEventListener('click', (ev) => {
+              if (ev.target.closest('[data-m-del-id]')) return;
+              openExpenseModal(rowEl.dataset.mRowId);
+            });
+          });
+          mobileList.querySelectorAll('[data-m-del-id]').forEach(btn => {
+            btn.addEventListener('click', (ev) => {
+              ev.stopPropagation();
+              deleteExpenseWithConfirm(btn.dataset.mDelId);
+            });
+          });
+        }
+      }
+
+      if (visible.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="7" class="py-10 text-center text-xs text-slate-400">暂无符合条件的流水记录</td></tr>`;
+      } else {
+        tbody.innerHTML = visible.map(e => {
+          const p = toShanghaiParts(e.occurred_at);
+          const amtClass = e.type === 'expense' ? 'text-rose-600 dark:text-rose-400' : e.type === 'income' ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500';
+          const prefix = e.type === 'expense' ? '-' : e.type === 'income' ? '+' : '⇄';
+          const accText = e.type === 'transfer' ? `${escapeHtml(e.account)} → ${escapeHtml(e.transfer_to || '')}` : escapeHtml(e.account);
+          const tripBadge = e.trip
+            ? `<span class="inline-block px-2 py-0.5 rounded-full bg-sky-500/12 text-sky-700 dark:text-sky-300 text-[11px] font-medium">${escapeHtml(e.trip)}</span> ` +
+              (e.type === 'expense'
+                ? (e.reimbursed
+                    ? `<span class="inline-block px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-[11px] font-medium">已报销</span>`
+                    : `<span class="inline-block px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400 text-[11px] font-medium">待报销</span>`)
+                : '')
+            : '<span class="text-slate-300 dark:text-slate-700">—</span>';
+
+          return `
+            <tr data-row-id="${escapeHtml(e.id)}" class="hover:bg-slate-100/60 dark:hover:bg-white/[0.04] transition cursor-pointer">
+              <td class="py-3 pr-3 whitespace-nowrap text-xs text-slate-500 tabular-nums">${p ? p.display : ''}</td>
+              <td class="py-3 px-2 whitespace-nowrap"><span class="px-2.5 py-0.5 rounded-full bg-slate-100 dark:bg-white/[0.07] text-xs font-medium">${escapeHtml(e.category)}</span></td>
+              <td class="py-3 px-2 whitespace-nowrap text-right font-semibold tabular-nums ${amtClass}">${prefix}${formatMoney(e.amount)}</td>
+              <td class="py-3 px-2 whitespace-nowrap text-xs text-slate-600 dark:text-slate-300">${accText}</td>
+              <td class="py-3 px-2 text-xs text-slate-600 dark:text-slate-300 max-w-[180px] truncate">${escapeHtml(e.note || '—')}</td>
+              <td class="py-3 px-2 whitespace-nowrap">${tripBadge}</td>
+              <td class="py-3 pl-2 text-right whitespace-nowrap">
+                <button type="button" data-del-id="${escapeHtml(e.id)}" class="lg-btn-danger text-[11px] font-medium px-2.5 py-1 rounded-full cursor-pointer">删除</button>
+              </td>
+            </tr>`;
+        }).join('');
+
+        tbody.querySelectorAll('tr[data-row-id]').forEach(tr => {
+          tr.addEventListener('click', (ev) => {
+            if (ev.target.closest('[data-del-id]')) return;
+            openExpenseModal(tr.dataset.rowId);
+          });
+        });
+        tbody.querySelectorAll('[data-del-id]').forEach(btn => {
+          btn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            deleteExpenseWithConfirm(btn.dataset.delId);
+          });
+        });
+      }
+
+      document.getElementById('ov-records-count').textContent = `显示 ${visible.length} / 共 ${rows.length} 条`;
+      const toggleBtn = document.getElementById('ov-toggle-all-btn');
+      if (rows.length > 20) {
+        toggleBtn.classList.remove('hidden');
+        toggleBtn.textContent = ui.showAllRecords ? '收起至 20 条' : `查看全部 ${rows.length} 条`;
+      } else {
+        toggleBtn.classList.add('hidden');
+      }
+    }
+
+    // =========================================================================
+    // 7. TAB 2 渲染：账户余额
+    // =========================================================================
+    function getAccountAccent(acc) {
+      if (/微信/.test(acc)) return { bar: 'from-[#2563EB] to-[#60A5FA]', badge: 'bg-blue-500/10 text-blue-600 dark:text-sky-400' };
+      if (/支付宝/.test(acc)) return { bar: 'from-[#0284C7] to-[#38BDF8]', badge: 'bg-sky-500/10 text-sky-600 dark:text-sky-400' };
+      if (/银行/.test(acc)) return { bar: 'from-[#2563EB] to-[#06B6D4]', badge: 'bg-cyan-500/10 text-cyan-700 dark:text-cyan-400' };
+      if (/现金/.test(acc)) return { bar: 'from-[#0D9488] to-[#2DD4BF]', badge: 'bg-teal-500/10 text-teal-600 dark:text-teal-400' };
+      return { bar: 'from-slate-400 to-slate-600', badge: 'bg-slate-500/10 text-slate-600 dark:text-slate-300' };
+    }
+
+    function renderBalances() {
+      const list = computeAccountBalances();
+      const grid = document.getElementById('balance-cards-grid');
+      grid.innerHTML = list.map(b => {
+        const accent = getAccountAccent(b.account);
+        return `
+        <div class="apple-card relative overflow-hidden rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] shadow-apple hover:shadow-apple-hover hover:-translate-y-0.5 transition-all p-5 space-y-3">
+          <div class="absolute inset-x-0 top-0 h-1 bg-gradient-to-r ${accent.bar}"></div>
+          <div class="flex items-center justify-between">
+            <span class="text-sm font-semibold">${escapeHtml(b.account)}</span>
+            <span class="text-[11px] font-medium px-2.5 py-0.5 rounded-full ${b.as_of ? accent.badge : 'bg-slate-100 dark:bg-white/[0.06] text-slate-400'}">
+              ${b.as_of ? '已校准' : '从 0 起算'}
+            </span>
+          </div>
+          <p class="text-2xl font-bold tracking-[-0.025em] tabular-nums ${b.current >= 0 ? 'text-slate-900 dark:text-white' : 'text-rose-600 dark:text-rose-400'}">${formatMoney(b.current)}</p>
+          <div class="pt-2.5 border-t border-black/[0.05] dark:border-white/[0.07] text-[11px] text-slate-400 space-y-1">
+            <p class="truncate">基准：${formatMoney(b.initial_balance)} ${b.as_of ? `(${toShanghaiParts(b.as_of)?.display})` : ''}</p>
+            <p>基准后变动：<span class="font-semibold tabular-nums ${b.delta >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}">${b.delta >= 0 ? '+' : '-'}${formatMoney(Math.abs(b.delta))}</span></p>
+          </div>
+        </div>`;
+      }).join('');
+
+      const now = nowShanghaiParts();
+      if (!document.getElementById('cal-asof').value) document.getElementById('cal-asof').value = now.inputLocal;
+      if (!document.getElementById('sal-date').value) document.getElementById('sal-date').value = now.ymd;
+
+      const salaries = state.expenses
+        .filter(e => e.type === 'income')
+        .sort((a, b) => new Date(b.occurred_at) - new Date(a.occurred_at))
+        .slice(0, 12);
+      const salEl = document.getElementById('salary-list');
+      salEl.innerHTML = salaries.length === 0
+        ? `<p class="text-xs text-slate-400 py-6 text-center">暂无收入记录</p>`
+        : salaries.map(s => `
+          <div data-edit-id="${escapeHtml(s.id)}" class="flex items-center justify-between p-3 rounded-2xl bg-slate-100/60 dark:bg-white/[0.04] hover:bg-slate-100 dark:hover:bg-white/[0.08] transition cursor-pointer">
+            <div>
+              <p class="text-xs font-semibold">${escapeHtml(s.note || '收入')}</p>
+              <p class="text-[11px] text-slate-400 mt-0.5">${toShanghaiParts(s.occurred_at)?.ymd} · ${escapeHtml(s.account)}</p>
+            </div>
+            <span class="text-xs font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">+${formatMoney(s.amount)}</span>
+          </div>`).join('');
+      salEl.querySelectorAll('[data-edit-id]').forEach(el => el.addEventListener('click', () => openExpenseModal(el.dataset.editId)));
+
+      const filterAcc = ui.balLedgerAccount;
+      const ledgerRows = [];
+      const sorted = [...state.expenses].sort((a, b) => new Date(b.occurred_at) - new Date(a.occurred_at));
+      sorted.forEach(e => {
+        if (e.type === 'transfer') {
+          if (!filterAcc || e.account === filterAcc) {
+            ledgerRows.push({ time: e.occurred_at, account: e.account, label: `转出→${e.transfer_to || ''}`, delta: -fromCents(centsOf(e.amount)), note: e.note, id: e.id });
+          }
+          if (e.transfer_to && (!filterAcc || e.transfer_to === filterAcc)) {
+            ledgerRows.push({ time: e.occurred_at, account: e.transfer_to, label: `转入←${e.account}`, delta: fromCents(centsOf(e.amount)), note: e.note, id: e.id });
+          }
+        } else {
+          if (!filterAcc || e.account === filterAcc) {
+            const delta = e.type === 'income' ? fromCents(centsOf(e.amount)) : -fromCents(centsOf(e.amount));
+            ledgerRows.push({ time: e.occurred_at, account: e.account, label: e.category, delta, note: e.note, id: e.id });
+          }
+        }
+      });
+
+      const lBody = document.getElementById('balance-ledger-tbody');
+      lBody.innerHTML = ledgerRows.length === 0
+        ? `<tr><td colspan="5" class="py-8 text-center text-slate-400">暂无变动明细</td></tr>`
+        : ledgerRows.slice(0, 60).map(r => `
+          <tr data-edit-id="${escapeHtml(r.id)}" class="hover:bg-slate-100/60 dark:hover:bg-white/[0.04] transition cursor-pointer">
+            <td class="py-2.5 pr-2 whitespace-nowrap text-slate-500 tabular-nums">${toShanghaiParts(r.time)?.display || ''}</td>
+            <td class="py-2.5 px-2 whitespace-nowrap font-semibold">${escapeHtml(r.account)}</td>
+            <td class="py-2.5 px-2 whitespace-nowrap">${escapeHtml(r.label)}</td>
+            <td class="py-2.5 px-2 text-right font-semibold tabular-nums ${r.delta >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}">
+              ${r.delta >= 0 ? '+' : '-'}${formatMoney(Math.abs(r.delta))}
+            </td>
+            <td class="py-2.5 pl-2 text-slate-500 truncate max-w-[160px]">${escapeHtml(r.note || '—')}</td>
+          </tr>`).join('');
+      lBody.querySelectorAll('[data-edit-id]').forEach(el => el.addEventListener('click', () => openExpenseModal(el.dataset.editId)));
+    }
+
+    // =========================================================================
+    // 8. TAB 3 渲染：日历账单
+    // =========================================================================
+    function renderCalendar() {
+      const [year, month] = ui.calMonth.split('-').map(Number);
+      document.getElementById('cal-month-title').textContent = `${year} 年 ${month} 月`;
+
+      const dayStats = new Map();
+      state.expenses.forEach(e => {
+        const p = toShanghaiParts(e.occurred_at);
+        if (!p || p.ym !== ui.calMonth) return;
+        if (!dayStats.has(p.ymd)) dayStats.set(p.ymd, { expense: 0, income: 0, items: [] });
+        const st0 = dayStats.get(p.ymd);
+        if (e.type === 'expense') st0.expense += centsOf(e.amount);
+        if (e.type === 'income') st0.income += centsOf(e.amount);
+        st0.items.push(e);
+      });
+
+      const maxDayExpense = Math.max(1, ...Array.from(dayStats.values()).map(d => d.expense));
+      const firstDayWeek = (new Date(year, month - 1, 1).getDay() + 6) % 7;
+      const daysInMonth = new Date(year, month, 0).getDate();
+      const todayYmd = nowShanghaiParts().ymd;
+
+      const grid = document.getElementById('calendar-grid');
+      let html = '';
+      for (let i = 0; i < firstDayWeek; i++) {
+        html += `<div class="h-14 sm:h-24 rounded-xl sm:rounded-2xl bg-slate-200/30 dark:bg-white/[0.02]"></div>`;
+      }
+
+      for (let d = 1; d <= daysInMonth; d++) {
+        const ymd = `${year}-${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+        const st = dayStats.get(ymd);
+        const exp = st ? fromCents(st.expense) : 0;
+        const inc = st ? fromCents(st.income) : 0;
+        const ratio = (!ui.privacyMode && st && st.expense > 0) ? st.expense / maxDayExpense : 0;
+
+        let bgClass = 'bg-slate-100/60 dark:bg-white/[0.03]';
+        if (ratio > 0.75) bgClass = 'bg-rose-200/80 dark:bg-rose-900/70';
+        else if (ratio > 0.45) bgClass = 'bg-rose-100/85 dark:bg-rose-950/75';
+        else if (ratio > 0.15) bgClass = 'bg-rose-50 dark:bg-rose-950/40';
+        else if (exp > 0) bgClass = 'bg-sky-50/85 dark:bg-sky-950/40';
+
+        const selectedRing = ui.calSelectedDay === ymd ? 'ring-2 ring-sky-500 shadow-sm' : 'border border-black/[0.04] dark:border-white/[0.06]';
+        const isToday = ymd === todayYmd;
+
+        html += `
+          <button type="button" data-cal-day="${ymd}" class="h-14 sm:h-24 p-1 sm:p-2 min-w-0 overflow-hidden rounded-xl sm:rounded-2xl flex flex-col justify-between text-left transition-all hover:scale-[1.02] cursor-pointer ${bgClass} ${selectedRing}">
+            <div class="flex items-center justify-between w-full">
+              <span class="text-xs ${isToday ? 'px-2 py-0.5 rounded-full bg-gradient-to-r from-[#2563EB] to-[#0EA5E9] text-white font-semibold' : 'font-medium text-slate-600 dark:text-slate-300'}">${d}</span>
+            </div>
+            <div class="w-full space-y-0.5 overflow-hidden">
+              ${exp > 0 ? `<p class="text-[10px] sm:text-xs font-semibold text-rose-600 dark:text-rose-300 truncate tabular-nums">${ui.privacyMode ? '***' : `-${exp.toFixed(0)}`}</p>` : ''}
+              ${inc > 0 ? `<p class="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 truncate tabular-nums">${ui.privacyMode ? '***' : `+${inc.toFixed(0)}`}</p>` : ''}
+            </div>
+          </button>`;
+      }
+      grid.innerHTML = html;
+
+      grid.querySelectorAll('[data-cal-day]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          ui.calSelectedDay = btn.dataset.calDay;
+          renderCalendar();
+        });
+      });
+
+      const titleEl = document.getElementById('cal-selected-title');
+      const addDayBtn = document.getElementById('cal-add-day-btn');
+      const listEl = document.getElementById('cal-day-records');
+
+      if (!ui.calSelectedDay) {
+        titleEl.textContent = '点击上方日期查看当日账单';
+        addDayBtn.classList.add('hidden');
+        listEl.innerHTML = '';
+        return;
+      }
+
+      const dayItems = state.expenses
+        .filter(e => toShanghaiParts(e.occurred_at)?.ymd === ui.calSelectedDay)
+        .sort((a, b) => new Date(b.occurred_at) - new Date(a.occurred_at));
+
+      titleEl.textContent = `${ui.calSelectedDay} 账单明细（共 ${dayItems.length} 笔）`;
+      addDayBtn.classList.remove('hidden');
+
+      if (dayItems.length === 0) {
+        listEl.innerHTML = `<p class="text-xs text-slate-400 py-8 text-center">这一天还没有记账记录</p>`;
+      } else {
+        listEl.innerHTML = dayItems.map(e => {
+          const amtClass = e.type === 'expense' ? 'text-rose-600 dark:text-rose-400' : e.type === 'income' ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500';
+          const prefix = e.type === 'expense' ? '-' : e.type === 'income' ? '+' : '⇄';
+          return `
+            <div data-edit-id="${escapeHtml(e.id)}" class="flex items-center justify-between p-3.5 rounded-2xl bg-slate-100/60 dark:bg-white/[0.04] hover:bg-slate-100 dark:hover:bg-white/[0.08] transition cursor-pointer">
+              <div class="min-w-0 pr-3">
+                <p class="text-xs sm:text-sm font-medium truncate">${escapeHtml(e.category)} · ${escapeHtml(e.note || '无备注')}</p>
+                <p class="text-[11px] text-slate-400 mt-0.5">${toShanghaiParts(e.occurred_at)?.display} · ${escapeHtml(e.account)}${e.trip ? ` · 🧳 ${escapeHtml(e.trip)}` : ''}</p>
+              </div>
+              <div class="flex items-center gap-3 shrink-0">
+                <span class="text-xs sm:text-sm font-semibold tabular-nums ${amtClass}">${prefix}${formatMoney(e.amount)}</span>
+                <button type="button" data-del-id="${escapeHtml(e.id)}" class="lg-btn-danger text-[11px] font-medium px-2.5 py-1 rounded-full cursor-pointer">删除</button>
+              </div>
+            </div>`;
+        }).join('');
+
+        listEl.querySelectorAll('[data-edit-id]').forEach(el => {
+          el.addEventListener('click', (ev) => {
+            if (ev.target.closest('[data-del-id]')) return;
+            openExpenseModal(el.dataset.editId);
+          });
+        });
+        listEl.querySelectorAll('[data-del-id]').forEach(btn => {
+          btn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            deleteExpenseWithConfirm(btn.dataset.delId);
+          });
+        });
+      }
+    }
+
+    // =========================================================================
+    // 9. TAB 4 渲染：出差报销
+    // =========================================================================
+    function renderTrips() {
+      const tripExpenses = state.expenses
+        .filter(e => e.type === 'expense' && typeof e.trip === 'string' && e.trip.trim() !== '')
+        .sort((a, b) => new Date(b.occurred_at) - new Date(a.occurred_at));
+
+      let total = 0, pending = 0, done = 0;
+      const byTrip = new Map();
+      tripExpenses.forEach(e => {
+        const trip = typeof e.trip === 'string' ? e.trip.trim() : '';
+        if (!trip) return;
+        const c = centsOf(e.amount);
+        if (!byTrip.has(trip)) byTrip.set(trip, { trip, totalC: 0, pendingC: 0, doneC: 0, count: 0 });
+        const t = byTrip.get(trip);
+        t.totalC += c;
+        if (e.reimbursed) t.doneC += c; else t.pendingC += c;
+        t.count += 1;
+      });
+      const tripRows = Array.from(byTrip.values()).map(t => ({ trip: t.trip, total: fromCents(t.totalC), pending: fromCents(t.pendingC), done: fromCents(t.doneC), count: t.count })).sort((a, b) => b.pending - a.pending);
+      if (tripRows.length === 0) {
+        sumTbody.innerHTML = `<tr><td colspan="6" class="py-8 text-center text-xs text-slate-400">暂无带出差标签的支出，记一笔时填写「出差标签」即可归入此处</td></tr>`;
+      } else {
+        sumTbody.innerHTML = tripRows.map(t => `
+          <tr class="hover:bg-slate-100/60 dark:hover:bg-white/[0.04] transition">
+            <td class="py-3 pr-3 font-semibold">
+              <button type="button" data-pick-trip="${escapeHtml(t.trip)}" class="text-sky-600 dark:text-sky-300 hover:underline cursor-pointer">${escapeHtml(t.trip)}</button>
+            </td>
+            <td class="py-3 px-2 text-right font-semibold tabular-nums">${formatMoney(t.total)}</td>
+            <td class="py-3 px-2 text-right tabular-nums text-amber-600 dark:text-amber-400 font-semibold">${formatMoney(t.pending)}</td>
+            <td class="py-3 px-2 text-right tabular-nums text-emerald-600 dark:text-emerald-400 font-semibold">${formatMoney(t.done)}</td>
+            <td class="py-3 px-2 text-right tabular-nums">${t.count}</td>
+            <td class="py-3 pl-2 text-right whitespace-nowrap space-x-1.5">
+              <button type="button" data-trip-all-done="${escapeHtml(t.trip)}" class="lg-btn-sky text-xs font-semibold px-3 py-1 rounded-full whitespace-nowrap cursor-pointer">全部已报销</button>
+              <button type="button" data-trip-all-undo="${escapeHtml(t.trip)}" class="lg-btn text-xs font-medium px-3 py-1 rounded-full text-slate-600 dark:text-slate-300 whitespace-nowrap cursor-pointer">取消</button>
+            </td>
+          </tr>`).join('');
+
+        sumTbody.querySelectorAll('[data-pick-trip]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            ui.tripFilterName = btn.dataset.pickTrip;
+            document.getElementById('trip-filter-name').value = ui.tripFilterName;
+            renderTrips();
+          });
+        });
+        sumTbody.querySelectorAll('[data-trip-all-done]').forEach(btn => {
+          btn.addEventListener('click', () => batchUpdateReimburseByTrip(btn.dataset.tripAllDone, true));
+        });
+        sumTbody.querySelectorAll('[data-trip-all-undo]').forEach(btn => {
+          btn.addEventListener('click', () => batchUpdateReimburseByTrip(btn.dataset.tripAllUndo, false));
+        });
+      }
+
+      const filtered = tripExpenses.filter(e => {
+        if (ui.tripFilterName && e.trip !== ui.tripFilterName) return false;
+        if (ui.tripFilterStatus === 'pending' && e.reimbursed) return false;
+        if (ui.tripFilterStatus === 'done' && !e.reimbursed) return false;
+        return true;
+      });
+
+      document.getElementById('trip-check-all').checked = false;
+      const dTbody = document.getElementById('trip-detail-tbody');
+      if (filtered.length === 0) {
+        dTbody.innerHTML = `<tr><td colspan="7" class="py-8 text-center text-xs text-slate-400">暂无符合条件的出差支出</td></tr>`;
+      } else {
+        dTbody.innerHTML = filtered.map(e => `
+          <tr data-edit-id="${escapeHtml(e.id)}" class="hover:bg-slate-100/60 dark:hover:bg-white/[0.04] transition cursor-pointer">
+            <td class="py-3 pr-2"><input type="checkbox" class="trip-item-chk rounded accent-sky-500" value="${escapeHtml(e.id)}" /></td>
+            <td class="py-3 px-2 whitespace-nowrap text-xs text-slate-500 tabular-nums">${toShanghaiParts(e.occurred_at)?.ymd}</td>
+            <td class="py-3 px-2 whitespace-nowrap text-xs font-semibold">${escapeHtml(e.trip)}</td>
+            <td class="py-3 px-2 whitespace-nowrap text-xs">${escapeHtml(e.category)}</td>
+            <td class="py-3 px-2 text-right font-semibold text-rose-600 dark:text-rose-400 tabular-nums">-${formatMoney(e.amount)}</td>
+            <td class="py-3 px-2 text-xs text-slate-500 truncate max-w-[180px]">${escapeHtml(e.note || '—')}</td>
+            <td class="py-3 pl-2 text-right whitespace-nowrap">
+              ${e.reimbursed
+                ? `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">已报销</span>`
+                : `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/10 text-amber-600 dark:text-amber-400">待报销</span>`}
+            </td>
+          </tr>`).join('');
+
+        dTbody.querySelectorAll('tr[data-edit-id]').forEach(tr => {
+          tr.addEventListener('click', (ev) => {
+            if (ev.target.tagName === 'INPUT') return;
+            openExpenseModal(tr.dataset.editId);
+          });
+        });
+      }
+    }
+
+    function batchUpdateReimburseByTrip(tripName, status) {
+      let n = 0;
+      state.expenses.forEach(e => {
+        if (e.type === 'expense' && e.trip === tripName && e.reimbursed !== status) {
+          e.reimbursed = status;
+          n++;
+        }
+      });
+      saveState();
+      renderAll();
+      showToast(`「${tripName}」已更新 ${n} 笔为${status ? '已报销' : '待报销'}`);
+    }
+
+    function batchUpdateReimburseByChecked(status) {
+      const ids = Array.from(document.querySelectorAll('.trip-item-chk:checked')).map(c => c.value);
+      if (ids.length === 0) {
+        showToast('请先勾选至少一条出差支出', 'error');
+        return;
+      }
+      const set = new Set(ids);
+      state.expenses.forEach(e => { if (set.has(e.id)) e.reimbursed = status; });
+      saveState();
+      renderAll();
+      showToast(`已将 ${ids.length} 笔更新为${status ? '已报销' : '待报销'}`);
+    }
+
+    // =========================================================================
+    // 10. TAB 5 渲染：预算 · 周期 · 导入 · 导出 · 备份
+    // =========================================================================
+    function renderSettings() {
+      const bList = document.getElementById('settings-budget-list');
+      if (state.budgets.length === 0) {
+        bList.innerHTML = `<p class="text-xs text-slate-400 py-3">尚未设置任何预算</p>`;
+      } else {
+        const sorted = [...state.budgets].sort((a, b) => (a.category === '__TOTAL__' ? -1 : b.category === '__TOTAL__' ? 1 : 0));
+        bList.innerHTML = sorted.map(b => `
+          <div class="flex items-center justify-between p-3 rounded-2xl bg-slate-100/60 dark:bg-white/[0.04] text-xs">
+            <span class="font-semibold">${b.category === '__TOTAL__' ? '📌 月度总预算' : escapeHtml(b.category)}</span>
+            <div class="flex items-center gap-3">
+              <span class="font-semibold tabular-nums">${formatMoney(b.monthly_limit)} / 月</span>
+              <button type="button" data-del-budget="${escapeHtml(b.category)}" class="lg-btn-danger text-[11px] font-medium px-2.5 py-0.5 rounded-full cursor-pointer">删除</button>
+            </div>
+          </div>`).join('');
+        bList.querySelectorAll('[data-del-budget]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            openConfirm('确定删除这条预算吗？', () => {
+              state.budgets = state.budgets.filter(b => b.category !== btn.dataset.delBudget);
+              if (saveState()) showToast('已删除预算');
+              renderAll();
+            });
+          });
+        });
+      }
+
+      const rList = document.getElementById('recurring-list');
+      if (state.recurring.length === 0) {
+        rList.innerHTML = `<p class="text-xs text-slate-400 py-3">暂无周期固定账单</p>`;
+      } else {
+        rList.innerHTML = state.recurring.map(r => `
+          <div class="flex items-center justify-between p-3 rounded-2xl bg-slate-100/60 dark:bg-white/[0.04] text-xs gap-2">
+            <div class="min-w-0">
+              <p class="font-semibold truncate">${escapeHtml(r.name)} <span class="font-normal text-slate-400">· 每月 ${Math.trunc(Number(r.day_of_month) || 0)} 号</span></p>
+              <p class="text-[11px] text-slate-400 mt-0.5">${r.type === 'income' ? '收入' : escapeHtml(r.category)} · ${escapeHtml(r.account)} · 上次执行: ${escapeHtml(r.last_executed_month || '未执行')}</p>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <span class="font-semibold tabular-nums ${r.type === 'income' ? 'text-emerald-600' : 'text-rose-600'}">${r.type === 'income' ? '+' : '-'}${formatMoney(r.amount)}</span>
+              <button type="button" data-toggle-rec="${escapeHtml(r.id)}" class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold cursor-pointer ${r.enabled ? 'lg-btn-sky' : 'lg-btn text-slate-500 dark:text-slate-400'}">${r.enabled ? '启用' : '停用'}</button>
+              <button type="button" data-del-rec="${escapeHtml(r.id)}" class="lg-btn-danger text-[11px] font-medium px-2.5 py-0.5 rounded-full cursor-pointer">删除</button>
+            </div>
+          </div>`).join('');
+        rList.querySelectorAll('[data-toggle-rec]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const rule = state.recurring.find(x => x.id === btn.dataset.toggleRec);
+            if (rule) { rule.enabled = !rule.enabled; saveState(); renderSettings(); }
+          });
+        });
+        rList.querySelectorAll('[data-del-rec]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            openConfirm('确定删除这条周期规则吗？已入账的流水不受影响。', () => {
+              state.recurring = state.recurring.filter(x => x.id !== btn.dataset.delRec);
+              if (saveState()) showToast('已删除周期规则');
+              renderSettings();
+            });
+          });
+        });
+      }
+
+      const bh = document.getElementById('backup-history-list');
+      bh.innerHTML = state.backups.length === 0
+        ? `<p>暂无导出记录</p>`
+        : state.backups.map(b => `<p>• ${escapeHtml(toShanghaiParts(b.created_at)?.display || '')} · ${Math.max(0, Math.trunc(Number(b.count) || 0))} 条 (${escapeHtml(b.note || '导出')})</p>`).join('');
+      const demoBtn = document.getElementById('settings-demo-btn');
+      if (demoBtn) demoBtn.classList.toggle('hidden', state.expenses.length > 0 || state.budgets.length > 0 || state.balances.length > 0 || state.recurring.length > 0);
+      const statusEl = document.getElementById('export-status-text');
+      if (statusEl) {
+        const usage = storageUsage();
+        let lastText = '从未导出过备份';
+        let overdue = state.expenses.length > 0;
+        try {
+          const last = localStorage.getItem(LAST_EXPORT_KEY);
+          if (last) {
+            const days = Math.floor((Date.now() - new Date(last).getTime()) / 86400000);
+            lastText = days <= 0 ? '今天已导出备份' : `距上次导出备份已 ${days} 天`;
+            overdue = days > 7;
+          }
+        } catch (e) {}
+        statusEl.textContent = `${lastText} · 本地存储约 ${(usage.bytes / 1024).toFixed(0)} KB / 5 MB（${usage.pct.toFixed(1)}%）${overdue ? ' · 建议立即导出 JSON 存到 iCloud/文件' : ''}`;
+        statusEl.className = overdue
+          ? 'text-xs font-semibold text-rose-600 dark:text-rose-400 leading-relaxed'
+          : 'text-xs text-slate-500 leading-relaxed';
+      }
+
+      if (!document.getElementById('export-month').value) {
+        document.getElementById('export-month').value = nowShanghaiParts().ym;
+      }
+    }
+
+    // =========================================================================
+    // 11. 微信 / 支付宝 CSV & XLSX 智能导入
+    // =========================================================================
+    function guessCategory(text, type) {
+      if (type === 'income') return '收入';
+      if (type === 'transfer') return '转账';
+      const s = String(text || '');
+      if (/美团|饿了么|餐|饭|面|咖啡|奶茶|星巴克|瑞幸|麦当劳|肯德基|外卖|食堂|烧烤|火锅|面包|水果|便利店|罗森|全家|7-11/.test(s)) return '餐饮';
+      if (/地铁|公交|滴滴|打车|出租|高铁|火车|铁路|12306|机票|航空|加油|停车|高速|共享单车|哈啰/.test(s)) return '交通';
+      if (/酒店|宾馆|民宿|亚朵|全季|如家|汉庭|华住|万豪|希尔顿/.test(s)) return '住宿';
+      if (/超市|日用|淘宝|京东|拼多多|屈臣氏|名创|纸巾|洗发|生活|快递/.test(s)) return '日用';
+      if (/房租|物业|水费|电费|燃气|宽带|暖气|家政/.test(s)) return '居住';
+      if (/医院|药房|药店|诊所|挂号|体检|医疗|牙科/.test(s)) return '医疗';
+      if (/电影|游戏|Steam|腾讯视频|爱奇艺|网易云|KTV|门票|演出|酒吧|旅游/.test(s)) return '娱乐';
+      if (/书|课程|培训|学费|考试|极客|得到|知乎|软件|订阅|ChatGPT|Claude/.test(s)) return '学习';
+      if (/出差|差旅|报销/.test(s)) return '出差';
+      return '其他';
+    }
+
+    function normalizeAccount(rawPay, isAlipayFile) {
+      const s = String(rawPay || '').trim();
+      if (!s || s === '/' || s === '-') return isAlipayFile ? '支付宝' : '微信';
+      if (/零钱|微信/.test(s)) return '微信';
+      if (/支付宝|余额宝|花呗/.test(s)) return '支付宝';
+      return s;
+    }
+
+    function parseFlexibleTime(raw) {
+      if (raw instanceof Date && !Number.isNaN(raw.getTime())) return raw.toISOString();
+      if (typeof raw === 'number' && Number.isFinite(raw)) {
+        // Excel 序列号是无时区墙上时间（北京时间），先减 8 小时再转 UTC
+        const d = new Date(Math.round((raw - 25569) * 86400) * 1000 - 8 * 3600 * 1000);
+        if (Number.isNaN(d.getTime())) return null;
+        const p = toShanghaiParts(d);
+        if (!p || Number(p.year) < 1970 || Number(p.year) > 2100) return null;
+        return d.toISOString();
+      }
+      const str = String(raw || '').trim().replace(/\//g, '-');
+      const m = str.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[\sT](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?/);
+      if (!m) return null;
+      const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+      const hh = Number(m[4] || 12), mi = Number(m[5] || 0), ss = Number(m[6] || 0);
+      if (!isValidCalendarDate(y, mo, d) || hh > 23 || mi > 59 || ss > 59) return null;
+      const iso = `${m[1]}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}T${String(hh).padStart(2, '0')}:${String(mi).padStart(2, '0')}:${String(ss).padStart(2, '0')}+08:00`;
+      const parsed = new Date(iso);
+      if (Number.isNaN(parsed.getTime())) return null;
+      if (toShanghaiParts(parsed)?.ymd !== iso.slice(0, 10)) return null;
+      return iso;
+    }
+
+    function parseCsvText(text) {
+      const rows = [];
+      let row = [], cell = '', inQuotes = false;
+      for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        if (inQuotes) {
+          if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; }
+          else if (ch === '"') inQuotes = false;
+          else cell += ch;
+        } else {
+          if (ch === '"' && cell.trim() === '') { inQuotes = true; cell = ''; }
+          else if (ch === ',') { row.push(cell.trim()); cell = ''; }
+          else if (ch === '\n' || ch === '\r') {
+            if (ch === '\r' && text[i + 1] === '\n') i++;
+            row.push(cell.trim());
+            if (row.some(c => c !== '')) rows.push(row);
+            row = []; cell = '';
+          } else cell += ch;
+        }
+      }
+      if (cell.length > 0 || row.length > 0) {
+        row.push(cell.trim());
+        if (row.some(c => c !== '')) rows.push(row);
+      }
+      return rows;
+    }
+
+    let xlsxLoadPromise = null;
+    function loadXlsxLib() {
+      if (typeof XLSX !== 'undefined') return Promise.resolve(true);
+      if (xlsxLoadPromise) return xlsxLoadPromise;
+      xlsxLoadPromise = new Promise(resolve => {
+        const el = document.createElement('script');
+        el.src = './vendor/xlsx.full.min.js';
+        el.integrity = XLSX_SRI;
+        el.onload = () => resolve(typeof XLSX !== 'undefined');
+        el.onerror = () => { xlsxLoadPromise = null; resolve(false); };
+        document.head.appendChild(el);
+      });
+      return xlsxLoadPromise;
+    }
+    function importFingerprint(e) {
+      const raw = typeof e.raw_text === 'string' ? e.raw_text : '';
+      const order = raw.startsWith('单号:') ? raw.slice(3) : '';
+      if (order) return `order|${e.type}|${order}`;
+      return `fp|${e.occurred_at}|${e.type}|${centsOf(e.amount)}|${e.account}|${e.note || ''}`;
+    }
+    async function handleImportFile(file) {
+      if (!file) return;
+      const isXlsx = /\.xlsx?$/i.test(file.name);
+      const limit = isXlsx ? 5 * 1024 * 1024 : 10 * 1024 * 1024;
+      if (file.size > limit) { showToast(`文件过大（上限 ${isXlsx ? '5' : '10'} MB），已拒绝导入`, 'error'); return; }
+      if (isXlsx && !(await loadXlsxLib())) { showToast('XLSX 解析库加载失败，请检查网络后重试或导入 CSV', 'error'); return; }
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        try {
+          let rows = [];
+          if (isXlsx) {
+            const wb = XLSX.read(ev.target.result, { type: 'array' });
+            const sheet = wb.Sheets[wb.SheetNames[0]];
+            rows = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true });
+          } else {
+            const buf = new Uint8Array(ev.target.result);
+            if ((buf[0] === 0xFF && buf[1] === 0xFE) || (buf[0] === 0xFE && buf[1] === 0xFF)) {
+              showToast('检测到 UTF-16 编码文件，请另存为 UTF-8 CSV 后再导入', 'error');
+              return;
+            }
+            let text = new TextDecoder('utf-8').decode(buf);
+            if (text.includes('\uFFFD')) {
+              try { text = new TextDecoder('gb18030').decode(buf); } catch (e) {}
+            }
+            rows = parseCsvText(text);
+          }
+          if (rows.length > 20000) { showToast('行数超过 20000 上限，已拒绝导入', 'error'); return; }
+
+          const fullSample = rows.slice(0, 25).map(r => (r || []).join(',')).join('\n');
+          const isAlipayFile = /支付宝|alipay/i.test(fullSample) || /支付宝/i.test(file.name);
+
+          let headerIdx = -1;
+          for (let i = 0; i < Math.min(rows.length, 35); i++) {
+            const line = (rows[i] || []).map(c => String(c ?? '').trim());
+            const joined = line.join(',');
+            if (/账单生成时间|起始时间|终止时间|导出时间|总金额|支出总|收入总/.test(joined)) continue;
+            const short = c => c.length > 0 && c.length < 20;
+            const hasTime = line.some(c => short(c) && /交易时间|创建时间|付款时间|^时间$/.test(c));
+            const hasAmt = line.some(c => short(c) && /金额/.test(c));
+            const hasThird = line.some(c => short(c) && /收\/支|收支|类型|商品|备注|说明|交易对方|商户|支付方式|收\/付款方式|账户|订单号|单号/.test(c));
+            if (hasTime && hasAmt && hasThird) { headerIdx = i; break; }
+          }
+          if (headerIdx === -1) {
+            showToast('未能识别账单表头（需包含时间、金额及收支/对方等列）', 'error');
+            return;
+          }
+          const headers = (rows[headerIdx] || []).map(c => String(c ?? '').trim());
+          const findCol = (re) => headers.findIndex(h => re.test(h));
+          const colTime = findCol(/交易时间|创建时间|付款时间|^时间$/);
+          const colDir = findCol(/收\/支|收支|类型/);
+          const colAmt = findCol(/金额/);
+          const colGoods = findCol(/商品|备注|说明/);
+          const colCounterparty = findCol(/交易对方|商户/);
+          const colPay = findCol(/支付方式|收\/付款方式|账户/);
+          const colOrder = findCol(/交易单号|交易订单号|订单号/);
+
+          const next = JSON.parse(JSON.stringify(state));
+          const seen = new Set(next.expenses.map(importFingerprint));
+          let success = 0, skipped = 0, dup = 0, pendingTransfer = 0;
+          for (let i = headerIdx + 1; i < rows.length; i++) {
+            const r = rows[i];
+            if (!r || r.length < 2) continue;
+            const occurred_at = parseFlexibleTime(r[colTime]);
+            let amount = null;
+            const rawAmt = r[colAmt];
+            if (typeof rawAmt === 'number') amount = safeAmount(Math.abs(rawAmt));
+            else {
+              const t = String(rawAmt ?? '').replace(/[¥￥,\s]/g, '');
+              if (/^[+-]?\d+(?:\.\d+)?$/.test(t)) amount = safeAmount(Math.abs(Number(t)));
+            }
+            if (!occurred_at || amount === null || amount <= 0) { skipped++; continue; }
+
+            const dirText = colDir >= 0 ? String(r[colDir] || '') : '';
+            const goods = colGoods >= 0 ? String(r[colGoods] || '').trim() : '';
+            const party = colCounterparty >= 0 ? String(r[colCounterparty] || '').trim() : '';
+            const noteRaw = [party, goods].filter(Boolean).join(' - ').replace(/^\/$/, '');
+            let type = 'expense';
+            if (/退款/.test(dirText) || /退款/.test(noteRaw)) type = 'income';
+            else if (/收入|收款/.test(dirText)) type = 'income';
+            else if (/转账|不计收支|中性/.test(dirText)) type = 'transfer';
+            else if (/支出|付款/.test(dirText)) type = 'expense';
+
+            const account = normalizeAccount(colPay >= 0 ? r[colPay] : '', isAlipayFile);
+            const category = type === 'income' && /退款/.test(dirText + noteRaw) ? '其他' : guessCategory(noteRaw, type);
+            const orderId = colOrder >= 0 ? String(r[colOrder] || '').trim().slice(0, 80) : '';
+            const rec = {
+              id: uid(),
+              occurred_at,
+              type,
+              category,
+              amount,
+              account,
+              transfer_to: type === 'transfer' ? '待核对账户' : '',
+              trip: '',
+              reimbursed: false,
+              note: (type === 'transfer' ? '[待核对转账] ' : '') + (noteRaw || '导入账单'),
+              raw_text: orderId ? `单号:${orderId}` : ''
+            };
+            const fp = importFingerprint(rec);
+            if (seen.has(fp)) { dup++; continue; }
+            seen.add(fp);
+            if (type === 'transfer') pendingTransfer++;
+            next.expenses.push(rec);
+            success++;
+          }
+          if (!commitState(next)) {
+            showToast('导入保存失败（本地存储可能已满），未入账', 'error');
+            return;
+          }
+          renderAll();
+          const box = document.getElementById('import-result-box');
+          box.classList.remove('hidden');
+          box.textContent = `导入完成：新增 ${success} 条，跳过重复 ${dup} 条，跳过无法解析 ${skipped} 条${pendingTransfer ? `，其中 ${pendingTransfer} 条转账转入账户待核对（已标记「待核对账户」）` : ''}。`;
+          showToast(`成功导入 ${success} 条账单${dup ? `，跳过重复 ${dup} 条` : ''}`);
+        } catch (err) {
+          showToast('解析文件失败，请确认文件格式正确', 'error');
+        }
+      };
+      reader.readAsArrayBuffer(file);
+    }
+
+    // =========================================================================
+    // 12. 导出 CSV（防公式注入）与 JSON 备份/恢复
+    // =========================================================================
+    function csvEscapeCell(val) {
+      let s = String(val ?? '');
+      if (/^[\s\uFEFF]*[=+\-@|]/.test(s)) s = `'${s}`;
+      if (/[",\n\r]/.test(s)) s = `"${s.replace(/"/g, '""')}"`;
+      return s;
+    }
+
+    function buildCsv(records) {
+      const header = ['时间', '类型', '分类', '金额', '账户', '转入账户', '出差', '已报销', '备注'];
+      const lines = [header.join(',')];
+      records.forEach(e => {
+        const p = toShanghaiParts(e.occurred_at);
+        lines.push([
+          p ? p.display : e.occurred_at,
+          e.type,
+          e.category,
+          fromCents(centsOf(e.amount)).toFixed(2),
+          e.account,
+          e.transfer_to || '',
+          e.trip || '',
+          e.reimbursed ? '是' : '否',
+          e.note || ''
+        ].map(csvEscapeCell).join(','));
+      });
+      return '\uFEFF' + lines.join('\r\n');
+    }
+
+    async function downloadTextFile(filename, content, mime) {
+      const blob = new Blob([content], { type: mime });
+      try {
+        const file = new File([blob], filename, { type: mime });
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({ files: [file], title: filename });
+          return true;
+        }
+      } catch (e) {
+        if (e && e.name === 'AbortError') return false;
+      }
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      return true;
+    }
+
+    // =========================================================================
+    // 13. 记一笔 / 编辑弹窗逻辑
+    // =========================================================================
+    function setModalType(type) {
+      ui.modalType = type;
+      document.querySelectorAll('.m-type-btn').forEach(btn => {
+        const active = btn.dataset.mtype === type;
+        const activeStyle = type === 'expense'
+          ? 'bg-rose-500 text-white shadow-pill'
+          : type === 'income'
+            ? 'bg-emerald-600 text-white shadow-pill'
+            : 'bg-gradient-to-r from-[#2563EB] to-[#0EA5E9] text-white shadow-pill';
+        btn.className = `m-type-btn py-2 rounded-full text-xs font-semibold transition-all cursor-pointer ${active ? activeStyle : 'text-slate-500 hover:text-slate-700'}`;
+      });
+
+      const catSel = document.getElementById('m-category');
+      const cats = type === 'income' ? ['收入'] : type === 'transfer' ? ['转账'] : EXPENSE_CATEGORIES;
+      catSel.innerHTML = cats.map(c => `<option value="${c}">${c}</option>`).join('');
+      renderModalCategoryGrid(cats, catSel.value || cats[0]);
+
+      document.getElementById('m-account-label').textContent = type === 'transfer' ? '转出账户' : '账户';
+      document.getElementById('m-transfer-to-wrap').classList.toggle('hidden', type !== 'transfer');
+      const accRow = document.getElementById('m-account-row');
+      if (accRow) accRow.className = type === 'transfer' ? 'grid grid-cols-2 gap-3' : 'grid grid-cols-1 gap-3';
+      document.getElementById('m-trip-row').classList.toggle('hidden', type !== 'expense');
+      updateReimbursedVisibility();
+    }
+
+    function renderModalCategoryGrid(cats, selectedCat) {
+      const grid = document.getElementById('m-category-grid');
+      const catSel = document.getElementById('m-category');
+      if (!grid) return;
+      const activeCat = cats.includes(selectedCat) ? selectedCat : cats[0];
+      catSel.value = activeCat;
+      grid.className = cats.length === 1 ? 'grid grid-cols-1 gap-2' : 'grid grid-cols-5 gap-2';
+      grid.innerHTML = cats.map(c => {
+        const meta = getCategoryMeta(c);
+        const isAct = c === activeCat;
+        return `
+          <button type="button" data-pick-cat="${c}" class="flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-2xl border transition-all active:scale-95 cursor-pointer ${
+            isAct
+              ? 'bg-sky-500/15 dark:bg-sky-400/20 border-sky-400/70 dark:border-sky-400/50 text-sky-700 dark:text-sky-200 shadow-sm'
+              : 'bg-white/55 dark:bg-white/[0.04] border-white/75 dark:border-white/[0.08] text-slate-600 dark:text-slate-300 hover:bg-white/85 dark:hover:bg-white/[0.09]'
+          }">
+            <span class="w-7 h-7 rounded-xl ${meta.bg} flex items-center justify-center">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none">${meta.svg}</svg>
+            </span>
+            <span class="text-[11px] font-medium leading-none">${c}</span>
+          </button>`;
+      }).join('');
+      grid.querySelectorAll('[data-pick-cat]').forEach(btn => {
+        btn.addEventListener('click', () => renderModalCategoryGrid(cats, btn.dataset.pickCat));
+      });
+    }
+
+    function updateReimbursedVisibility() {
+      const hasTrip = document.getElementById('m-trip').value.trim().length > 0;
+      const show = ui.modalType === 'expense' && hasTrip;
+      document.getElementById('m-reimbursed-wrap').classList.toggle('hidden', !show);
+      const tripRow = document.getElementById('m-trip-row');
+      if (tripRow) tripRow.className = show ? 'grid grid-cols-[1fr_auto] gap-3 items-end' : 'grid grid-cols-1 gap-3 items-end';
+    }
+
+    function openExpenseModal(editId = null, presetDate = null) {
+      const modal = document.getElementById('expense-modal');
+      const delBtn = document.getElementById('m-delete-btn');
+
+      if (editId) {
+        const rec = state.expenses.find(e => e.id === editId);
+        if (!rec) { showToast('记录不存在，可能已被删除', 'error'); return; }
+        document.getElementById('modal-title').textContent = '编辑流水';
+        document.getElementById('m-id').value = rec.id;
+        setModalType(rec.type);
+        document.getElementById('m-amount').value = safeAmount(rec.amount) ?? '';
+        document.getElementById('m-category').value = rec.category;
+        renderModalCategoryGrid(rec.type === 'income' ? ['收入'] : rec.type === 'transfer' ? ['转账'] : EXPENSE_CATEGORIES, rec.category);
+        document.getElementById('m-account').value = rec.account || '微信';
+        document.getElementById('m-transfer-to').value = rec.transfer_to || '';
+        document.getElementById('m-time').value = toShanghaiParts(rec.occurred_at)?.inputLocal || nowShanghaiParts().inputLocal;
+        document.getElementById('m-trip').value = rec.trip || '';
+        document.getElementById('m-reimbursed').checked = Boolean(rec.reimbursed);
+        document.getElementById('m-note').value = rec.note || '';
+        delBtn.classList.remove('hidden');
+      } else {
+        document.getElementById('modal-title').textContent = '记一笔';
+        document.getElementById('m-id').value = '';
+        setModalType('expense');
+        document.getElementById('m-amount').value = '';
+        document.getElementById('m-account').value = '微信';
+        document.getElementById('m-transfer-to').value = '';
+        const now = nowShanghaiParts();
+        document.getElementById('m-time').value = presetDate ? `${presetDate}T${now.hour}:${now.minute}` : now.inputLocal;
+        document.getElementById('m-trip').value = '';
+        document.getElementById('m-reimbursed').checked = false;
+        document.getElementById('m-note').value = '';
+        delBtn.classList.add('hidden');
+      }
+      updateReimbursedVisibility();
+      modal.classList.remove('hidden');
+      const amtEl = document.getElementById('m-amount');
+      amtEl.type = ui.privacyMode ? 'password' : 'number';
+      setTimeout(() => amtEl.focus(), 50);
+    }
+
+    function closeExpenseModal() {
+      document.getElementById('expense-modal').classList.add('hidden');
+    }
+
+    function deleteExpenseWithConfirm(id) {
+      openConfirm('确定要删除这条流水记录吗？', () => {
+        const before = state.expenses.length;
+        state.expenses = state.expenses.filter(e => e.id !== id);
+        if (state.expenses.length === before) {
+          showToast('记录不存在', 'error');
+          return;
+        }
+        const ok = saveState();
+        closeExpenseModal();
+        renderAll();
+        if (ok) showToast('已删除记录');
+      });
+    }
+
+    // =========================================================================
+    // 14. 加载体验示例数据（仅在用户主动点击时）
+    // =========================================================================
+    function loadDemoData() {
+      const existing = state.expenses.length + state.budgets.length + state.balances.length + state.recurring.length;
+      if (existing > 0) {
+        openConfirm(`加载示例将清空现有 ${state.expenses.length} 条流水及全部预算/余额/周期规则，且无法撤销。确定继续吗？建议先导出 JSON 备份。`, () => doLoadDemoData());
+        return;
+      }
+      doLoadDemoData();
+    }
+    function doLoadDemoData() {
+      const now = nowShanghaiParts();
+      const next = { expenses: [], budgets: [], recurring: [], balances: [], backups: state.backups };
+      const ym = now.ym;
+      const day = Math.min(Number(now.day), 20);
+      const d = (offset) => `${ym}-${String(Math.max(1, day - offset)).padStart(2, '0')}`;
+
+      next.expenses = [
+        { id: uid(), occurred_at: `${d(0)}T12:15:00+08:00`, type: 'expense', category: '餐饮', amount: 36.5, account: '微信', transfer_to: '', trip: '', reimbursed: false, note: '工作日午餐', raw_text: '' },
+        { id: uid(), occurred_at: `${d(0)}T08:40:00+08:00`, type: 'expense', category: '交通', amount: 6, account: '支付宝', transfer_to: '', trip: '', reimbursed: false, note: '地铁通勤', raw_text: '' },
+        { id: uid(), occurred_at: `${d(1)}T19:30:00+08:00`, type: 'expense', category: '日用', amount: 128, account: '支付宝', transfer_to: '', trip: '', reimbursed: false, note: '超市采购日用品', raw_text: '' },
+        { id: uid(), occurred_at: `${d(2)}T15:00:00+08:00`, type: 'expense', category: '住宿', amount: 520, account: '银行卡', transfer_to: '', trip: '上海出差', reimbursed: false, note: '全季酒店 1 晚', raw_text: '' },
+        { id: uid(), occurred_at: `${d(2)}T09:10:00+08:00`, type: 'expense', category: '交通', amount: 309, account: '支付宝', transfer_to: '', trip: '上海出差', reimbursed: true, note: '高铁二等座', raw_text: '' },
+        { id: uid(), occurred_at: `${d(3)}T10:00:00+08:00`, type: 'income', category: '收入', amount: 16500, account: '银行卡', transfer_to: '', trip: '', reimbursed: false, note: '本月工资', raw_text: '' },
+        { id: uid(), occurred_at: `${d(3)}T10:30:00+08:00`, type: 'transfer', category: '转账', amount: 2000, account: '银行卡', transfer_to: '微信', trip: '', reimbursed: false, note: '转入零钱备用', raw_text: '' },
+        { id: uid(), occurred_at: `${d(4)}T20:10:00+08:00`, type: 'expense', category: '娱乐', amount: 88, account: '微信', transfer_to: '', trip: '', reimbursed: false, note: '周末电影票', raw_text: '' }
+      ];
+      next.budgets = [
+        { category: '__TOTAL__', monthly_limit: 5000 },
+        { category: '餐饮', monthly_limit: 1500 },
+        { category: '交通', monthly_limit: 600 }
+      ];
+      next.balances = [
+        { account: '银行卡', initial_balance: 25000, as_of: `${ym}-01T00:00:00+08:00` },
+        { account: '微信', initial_balance: 1200, as_of: `${ym}-01T00:00:00+08:00` }
+      ];
+      next.recurring = [
+        { id: uid(), name: '房租', type: 'expense', category: '居住', amount: 3200, account: '银行卡', day_of_month: 5, note: '月付房租', enabled: true, last_executed_month: ym }
+      ];
+      if (!commitState(next)) { showToast('示例数据保存失败，原数据未动', 'error'); return; }
+      renderAll();
+      showToast('已加载体验示例数据');
+    }
+
+    // =========================================================================
+    // 15. 页签切换与全局渲染
+    // =========================================================================
+    function switchTab(tab) {
+      ui.activeTab = tab;
+      document.querySelectorAll('.tab-panel').forEach(sec => {
+        const isCurrent = sec.id === `tab-${tab}`;
+        sec.classList.toggle('hidden', !isCurrent);
+        sec.classList.remove('tab-enter');
+        if (isCurrent) {
+          void sec.offsetWidth;
+          sec.classList.add('tab-enter');
+        }
+      });
+      document.querySelectorAll('.tab-btn').forEach(btn => {
+        const active = btn.dataset.tab === tab;
+        btn.className = `tab-btn px-4 py-1.5 rounded-full text-xs transition-all cursor-pointer ${
+          active ? 'lg-btn font-semibold text-[#0284C7] dark:text-sky-300' : 'font-medium text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+        }`;
+      });
+      let activeIdx = 0;
+      document.querySelectorAll('.tab-btn-mobile').forEach((btn, idx) => {
+        const active = btn.dataset.tab === tab;
+        if (active) activeIdx = idx;
+        btn.className = `tab-btn-mobile relative z-10 py-2 flex flex-col items-center justify-center gap-0.5 text-[10px] transition-all active:scale-95 cursor-pointer ${
+          active ? 'text-[#0284C7] dark:text-sky-300 font-semibold' : 'text-slate-500/85 dark:text-slate-400 font-medium'
+        }`;
+        const svg = btn.querySelector('svg');
+        if (svg) svg.style.transform = active ? 'scale(1.08) translateY(-0.5px)' : 'scale(1)';
+      });
+      const lens = document.getElementById('mobile-nav-lens');
+      if (lens) lens.style.transform = `translateX(${activeIdx * 100}%)`;
+      renderCurrentTab();
+    }
+
+    function renderCurrentTab() {
+      syncDatalistsAndSelects();
+      if (ui.activeTab === 'overview') renderOverview();
+      else if (ui.activeTab === 'balances') renderBalances();
+      else if (ui.activeTab === 'calendar') renderCalendar();
+      else if (ui.activeTab === 'trips') renderTrips();
+      else if (ui.activeTab === 'settings') renderSettings();
+    }
+
+    function renderAll() {
+      renderCurrentTab();
+    }
+
+    // =========================================================================
+    // 16. 事件绑定与初始化
+    // =========================================================================
+    function bindEvents() {
+      document.querySelectorAll('[data-tab]').forEach(btn => {
+        btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+      });
+
+      document.getElementById('privacy-toggle-btn').addEventListener('click', () => {
+        ui.privacyMode = !ui.privacyMode;
+        try { localStorage.setItem(PRIVACY_KEY, ui.privacyMode ? '1' : '0'); } catch (e) {}
+        updatePrivacyBtn();
+        renderAll();
+        showToast(ui.privacyMode ? '已开启隐私模式，金额已隐藏' : '已显示金额', 'info');
+      });
+
+      document.getElementById('theme-toggle-btn').addEventListener('click', () => {
+        const isDark = document.documentElement.classList.contains('dark');
+        applyTheme(isDark ? 'light' : 'dark');
+        if (ui.activeTab === 'overview') renderOverview();
+      });
+
+      document.getElementById('expense-modal').addEventListener('click', (ev) => {
+        if (ev.target.id === 'expense-modal') closeExpenseModal();
+      });
+      document.getElementById('confirm-modal').addEventListener('click', (ev) => {
+        if (ev.target.id === 'confirm-modal') {
+          document.getElementById('confirm-modal').classList.add('hidden');
+          ui.confirmCallback = null;
+        }
+      });
+      document.addEventListener('keydown', (ev) => {
+        if (ev.key !== 'Escape') return;
+        const confirmEl = document.getElementById('confirm-modal');
+        const expenseEl = document.getElementById('expense-modal');
+        const splashEl = document.getElementById('app-splash');
+        if (confirmEl && !confirmEl.classList.contains('hidden')) {
+          confirmEl.classList.add('hidden');
+          ui.confirmCallback = null;
+        } else if (expenseEl && !expenseEl.classList.contains('hidden')) {
+          closeExpenseModal();
+        } else if (splashEl && !splashEl.classList.contains('hidden')) {
+          dismissSplash();
+        }
+      });
+
+      document.getElementById('open-add-modal-btn').addEventListener('click', () => openExpenseModal());
+      document.getElementById('close-modal-btn').addEventListener('click', closeExpenseModal);
+      document.getElementById('m-cancel-btn').addEventListener('click', closeExpenseModal);
+      document.querySelectorAll('.m-type-btn').forEach(btn => {
+        btn.addEventListener('click', () => setModalType(btn.dataset.mtype));
+      });
+      document.getElementById('m-trip').addEventListener('input', updateReimbursedVisibility);
+      document.getElementById('m-delete-btn').addEventListener('click', () => {
+        const id = document.getElementById('m-id').value;
+        if (id) deleteExpenseWithConfirm(id);
+      });
+
+      document.getElementById('expense-modal-form').addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        const id = document.getElementById('m-id').value;
+        const amount = safeAmount(document.getElementById('m-amount').value);
+        if (amount === null || amount <= 0) {
+          showToast('金额需大于 0 且在有效范围内', 'error');
+          return;
+        }
+        const account = document.getElementById('m-account').value.trim() || '微信';
+        const transfer_to = ui.modalType === 'transfer' ? document.getElementById('m-transfer-to').value.trim() : '';
+        if (ui.modalType === 'transfer' && !transfer_to) {
+          showToast('转账请填写转入账户', 'error');
+          return;
+        }
+        if (ui.modalType === 'transfer' && transfer_to === account) {
+          showToast('转出与转入账户不能相同', 'error');
+          return;
+        }
+        const occurredAt = shanghaiLocalToISO(document.getElementById('m-time').value);
+        if (!validDateISO(occurredAt)) { showToast('请选择有效日期时间', 'error'); return; }
+        const trip = ui.modalType === 'expense' ? document.getElementById('m-trip').value.trim() : '';
+        const record = {
+          id: id || uid(),
+          occurred_at: occurredAt,
+          type: ui.modalType,
+          category: document.getElementById('m-category').value,
+          amount,
+          account,
+          transfer_to,
+          trip,
+          reimbursed: trip ? document.getElementById('m-reimbursed').checked : false,
+          note: document.getElementById('m-note').value.trim(),
+          raw_text: ''
+        };
+
+        if (id) {
+          const idx = state.expenses.findIndex(e => e.id === id);
+          if (idx === -1) { showToast('要编辑的记录不存在', 'error'); return; }
+          record.raw_text = state.expenses[idx].raw_text || '';
+          state.expenses[idx] = record;
+        } else {
+          state.expenses.push(record);
+        }
+        if (saveState()) showToast(id ? '已更新记录' : '记账成功');
+        closeExpenseModal();
+        renderAll();
+      });
+
+      document.getElementById('confirm-cancel-btn').addEventListener('click', () => {
+        document.getElementById('confirm-modal').classList.add('hidden');
+        ui.confirmCallback = null;
+      });
+      document.getElementById('confirm-ok-btn').addEventListener('click', () => {
+        document.getElementById('confirm-modal').classList.add('hidden');
+        if (ui.confirmCallback) ui.confirmCallback();
+        ui.confirmCallback = null;
+      });
+
+      document.querySelectorAll('.ov-range-btn').forEach(btn => {
+        btn.addEventListener('click', () => { ui.ovRange = btn.dataset.range; renderOverview(); });
+      });
+      document.getElementById('ov-month-picker').addEventListener('change', (e) => { ui.ovMonth = /^\d{4}-\d{2}$/.test(e.target.value) ? e.target.value : nowShanghaiParts().ym; e.target.value = ui.ovMonth; renderOverview(); });
+      document.getElementById('ov-year-picker').addEventListener('change', (e) => { ui.ovYear = e.target.value; renderOverview(); });
+      document.getElementById('ov-trip-filter').addEventListener('change', (e) => { ui.ovTrip = e.target.value; renderOverview(); });
+      document.getElementById('ov-account-filter').addEventListener('change', (e) => { ui.ovAccount = e.target.value; renderOverview(); });
+      document.getElementById('goto-budget-btn').addEventListener('click', () => switchTab('settings'));
+      document.getElementById('load-demo-btn').addEventListener('click', loadDemoData);
+
+      document.getElementById('df-type').addEventListener('change', (e) => { ui.dfType = e.target.value; renderOverview(); });
+      document.getElementById('df-category').addEventListener('change', (e) => { ui.dfCategory = e.target.value; renderOverview(); });
+      document.getElementById('df-account').addEventListener('change', (e) => { ui.dfAccount = e.target.value; renderOverview(); });
+      document.getElementById('df-reimbursed').addEventListener('change', (e) => { ui.dfReimbursed = e.target.value; renderOverview(); });
+      let dfKeywordTimer = null;
+      document.getElementById('df-keyword').addEventListener('input', (e) => {
+        ui.dfKeyword = e.target.value;
+        clearTimeout(dfKeywordTimer);
+        dfKeywordTimer = setTimeout(() => {
+          const filtered = state.expenses.filter(x => matchTopFilter(x, ui.ovRange, ui.ovMonth, ui.ovYear))
+            .sort((a, b) => new Date(b.occurred_at) - new Date(a.occurred_at));
+          renderDetailTable(filtered);
+        }, 150);
+      });
+      document.getElementById('reset-detail-filters-btn').addEventListener('click', () => {
+        ui.dfType = ui.dfCategory = ui.dfAccount = ui.dfReimbursed = ui.dfKeyword = '';
+        ['df-type', 'df-category', 'df-account', 'df-reimbursed', 'df-keyword'].forEach(id => { document.getElementById(id).value = ''; });
+        renderOverview();
+      });
+      document.getElementById('ov-toggle-all-btn').addEventListener('click', () => {
+        ui.showAllRecords = !ui.showAllRecords;
+        renderOverview();
+      });
+
+      document.getElementById('calibrate-balance-form').addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        const account = document.getElementById('cal-account').value.trim();
+        const initial_balance = safeSignedAmount(document.getElementById('cal-amount').value);
+        const calLocal = document.getElementById('cal-asof').value;
+        // 校准语义：as_of 时刻的余额已包含该时刻之前的流水；若选的是当前分钟，取精确秒避免同分钟流水重复扣减
+        const as_of = calLocal && calLocal.slice(0, 16) === nowShanghaiParts().inputLocal
+          ? new Date().toISOString()
+          : shanghaiLocalToISO(calLocal);
+        if (!account || initial_balance === null || !validDateISO(as_of)) { showToast('请填写完整校准信息', 'error'); return; }
+        const idx = state.balances.findIndex(b => b.account === account);
+        if (idx >= 0) state.balances[idx] = { account, initial_balance, as_of };
+        else state.balances.push({ account, initial_balance, as_of });
+        saveState();
+        renderAll();
+        showToast(`已校准「${account}」基准余额`);
+      });
+
+      document.getElementById('adjust-balance-form').addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        const account = document.getElementById('adj-account').value.trim();
+        const delta = safeSignedAmount(document.getElementById('adj-delta').value);
+        const note = document.getElementById('adj-note').value.trim() || '余额手动调整';
+        if (!account || delta === null || delta === 0) { showToast('请输入非零增减金额', 'error'); return; }
+        state.expenses.push({
+          id: uid(),
+          occurred_at: new Date().toISOString(),
+          type: delta > 0 ? 'income' : 'expense',
+          category: delta > 0 ? '收入' : '其他',
+          amount: Math.abs(delta),
+          account,
+          transfer_to: '',
+          trip: '',
+          reimbursed: false,
+          note: `[余额调整] ${note}`,
+          raw_text: ''
+        });
+        document.getElementById('adj-delta').value = '';
+        document.getElementById('adj-note').value = '';
+        saveState();
+        renderAll();
+        showToast(`已为「${account}」生成调整记录`);
+      });
+
+      document.getElementById('salary-form').addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        const amount = safeAmount(document.getElementById('sal-amount').value);
+        const date = document.getElementById('sal-date').value;
+        const account = document.getElementById('sal-account').value.trim() || '银行卡';
+        const note = document.getElementById('sal-note').value.trim() || '工资收入';
+        if (amount === null || amount <= 0 || !date || !validDateISO(shanghaiLocalToISO(date + 'T12:00'))) { showToast('请填写有效工资金额和日期', 'error'); return; }
+        state.expenses.push({
+          id: uid(),
+          occurred_at: `${date}T10:00:00+08:00`,
+          type: 'income',
+          category: '收入',
+          amount,
+          account,
+          transfer_to: '',
+          trip: '',
+          reimbursed: false,
+          note,
+          raw_text: ''
+        });
+        document.getElementById('sal-amount').value = '';
+        document.getElementById('sal-note').value = '';
+        saveState();
+        renderAll();
+        showToast('工资已入账');
+      });
+
+      document.getElementById('bal-ledger-account').addEventListener('change', (e) => {
+        ui.balLedgerAccount = e.target.value;
+        renderBalances();
+      });
+
+      document.getElementById('cal-prev-month').addEventListener('click', () => {
+        ui.calMonth = getPreviousPeriod('month', ui.calMonth);
+        ui.calSelectedDay = '';
+        renderCalendar();
+      });
+      document.getElementById('cal-next-month').addEventListener('click', () => {
+        const [y, m] = ui.calMonth.split('-').map(Number);
+        const ny = m === 12 ? y + 1 : y;
+        const nm = m === 12 ? 1 : m + 1;
+        ui.calMonth = `${ny}-${String(nm).padStart(2, '0')}`;
+        ui.calSelectedDay = '';
+        renderCalendar();
+      });
+      document.getElementById('cal-today-btn').addEventListener('click', () => {
+        const now = nowShanghaiParts();
+        ui.calMonth = now.ym;
+        ui.calSelectedDay = now.ymd;
+        renderCalendar();
+      });
+      document.getElementById('cal-add-day-btn').addEventListener('click', () => {
+        openExpenseModal(null, ui.calSelectedDay);
+      });
+
+      document.getElementById('trip-filter-name').addEventListener('change', (e) => { ui.tripFilterName = e.target.value; renderTrips(); });
+      document.getElementById('trip-filter-status').addEventListener('change', (e) => { ui.tripFilterStatus = e.target.value; renderTrips(); });
+      document.getElementById('trip-check-all').addEventListener('change', (e) => {
+        document.querySelectorAll('.trip-item-chk').forEach(c => { c.checked = e.target.checked; });
+      });
+      document.getElementById('trip-batch-done-btn').addEventListener('click', () => batchUpdateReimburseByChecked(true));
+      document.getElementById('trip-batch-undo-btn').addEventListener('click', () => batchUpdateReimburseByChecked(false));
+
+      document.getElementById('budget-form').addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        const category = document.getElementById('budget-category').value;
+        const monthly_limit = safeAmount(document.getElementById('budget-limit').value);
+        if (!category || monthly_limit === null) { showToast('请填写有效预算', 'error'); return; }
+        const idx = state.budgets.findIndex(b => b.category === category);
+        if (idx >= 0) state.budgets[idx].monthly_limit = monthly_limit;
+        else state.budgets.push({ category, monthly_limit });
+        document.getElementById('budget-limit').value = '';
+        saveState();
+        renderAll();
+        showToast('预算已保存');
+      });
+
+      document.getElementById('rec-type').addEventListener('change', syncRecurringCategorySelect);
+      document.getElementById('recurring-form').addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        const name = document.getElementById('rec-name').value.trim();
+        const type = document.getElementById('rec-type').value;
+        const category = document.getElementById('rec-category').value;
+        const amount = safeAmount(document.getElementById('rec-amount').value);
+        const account = document.getElementById('rec-account').value.trim() || '微信';
+        const day_of_month = parseInt(document.getElementById('rec-day').value, 10);
+        const note = document.getElementById('rec-note').value.trim();
+        if (!name || amount === null || amount <= 0 || Number.isNaN(day_of_month) || day_of_month < 1 || day_of_month > 31) {
+          showToast('金额需大于 0，入账日需在 1–31 之间（小月自动取月末）', 'error');
+          return;
+        }
+        state.recurring.push({ id: uid(), name, type, category, amount, account, day_of_month, note, enabled: true, last_executed_month: '' });
+        document.getElementById('rec-name').value = '';
+        document.getElementById('rec-amount').value = '';
+        document.getElementById('rec-note').value = '';
+        saveState();
+        renderSettings();
+        showToast('已新增周期账单规则');
+      });
+      document.getElementById('run-recurring-due-btn').addEventListener('click', () => { executeRecurring(false, false); renderAll(); });
+      document.getElementById('run-recurring-force-btn').addEventListener('click', () => { executeRecurring(true, false); renderAll(); });
+
+      document.getElementById('import-file-input').addEventListener('change', (e) => {
+        handleImportFile(e.target.files[0]);
+        e.target.value = '';
+      });
+
+      document.getElementById('export-scope').addEventListener('change', (e) => {
+        const v = e.target.value;
+        document.getElementById('export-month').classList.toggle('hidden', v !== 'month');
+        document.getElementById('export-year').classList.toggle('hidden', v !== 'year');
+        document.getElementById('export-trip').classList.toggle('hidden', v !== 'trip');
+      });
+
+      document.getElementById('export-csv-btn').addEventListener('click', () => {
+        const scope = document.getElementById('export-scope').value;
+        let list = [...state.expenses];
+        let tag = 'all';
+        if (scope === 'month') {
+          tag = document.getElementById('export-month').value;
+          list = list.filter(e => toShanghaiParts(e.occurred_at)?.ym === tag);
+        } else if (scope === 'year') {
+          tag = document.getElementById('export-year').value;
+          list = list.filter(e => toShanghaiParts(e.occurred_at)?.year === tag);
+        } else if (scope === 'trip') {
+          tag = document.getElementById('export-trip').value;
+          list = list.filter(e => e.trip === tag);
+        }
+        downloadTextFile(`ledger_export_${tag}.csv`, buildCsv(list), 'text/csv;charset=utf-8').then(ok => {
+          if (ok) { recordExport('CSV 导出', list.length); renderSettings(); showToast(`已导出 ${list.length} 条记录`); }
+        });
+      });
+
+      document.getElementById('manual-backup-csv-btn').addEventListener('click', () => {
+        const now = nowShanghaiParts();
+        const stamp = `${now.year}${now.month}${now.day}_${now.hour}${now.minute}`;
+        downloadTextFile(`ledger_backup_${stamp}.csv`, buildCsv(state.expenses), 'text/csv;charset=utf-8').then(ok => {
+          if (ok) { recordExport('手动 CSV 备份', state.expenses.length); renderSettings(); showToast('已生成带时间戳的 CSV 备份'); }
+        });
+      });
+
+      document.getElementById('backup-json-btn').addEventListener('click', () => {
+        const now = nowShanghaiParts();
+        const stamp = `${now.year}${now.month}${now.day}_${now.hour}${now.minute}`;
+        downloadTextFile(`ledger_full_backup_${stamp}.json`, exportJsonPayload(), 'application/json;charset=utf-8').then(ok => {
+          if (ok) { recordExport('JSON 完整备份', state.expenses.length); renderSettings(); showToast('已导出完整 JSON 备份（含预算/余额/周期规则）'); }
+        });
+      });
+
+      document.getElementById('restore-json-input').addEventListener('change', (e) => {
+        const file = e.target.files[0];
+        e.target.value = '';
+        if (!file) return;
+        if (file.size > 10 * 1024 * 1024) { showToast('备份文件过大（上限 10 MB），已拒绝', 'error'); return; }
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+          let parsed;
+          try { parsed = JSON.parse(ev.target.result); }
+          catch (err) { showToast('JSON 备份文件格式无效', 'error'); return; }
+          if (Number(parsed && parsed.schemaVersion) > SCHEMA_VERSION) {
+            showToast('备份版本比当前应用新，请先联网更新应用再恢复', 'error');
+            return;
+          }
+          let cleaned;
+          try { cleaned = sanitizeState(parsed); }
+          catch (err) { showToast('JSON 备份文件格式无效', 'error'); return; }
+          const n = cleaned.state.expenses.length;
+          openConfirm(`恢复将覆盖现有 ${state.expenses.length} 条流水及全部配置，换成备份中的 ${n} 条${cleaned.dropped ? `（另有 ${cleaned.dropped} 条异常记录将被丢弃）` : ''}。确定继续吗？`, () => {
+            if (!commitState(cleaned.state)) {
+              showToast('恢复保存失败（本地存储可能已满），原数据未动', 'error');
+              return;
+            }
+            renderAll();
+            showToast(`已恢复 ${n} 条记录与全部配置`);
+          });
+        };
+        reader.readAsText(file);
+      });
+
+      document.getElementById('settings-demo-btn').addEventListener('click', loadDemoData);
+    }
+
+    // =========================================================================
+    // 17. Antigravity × Obsidian Prism 开屏动画引擎（120Hz ProMotion 友好）
+    // =========================================================================
+    let splashRafId = null;
+    let splashTimerId = null;
+
+    function stopSplashLoop() {
+      if (splashRafId) { cancelAnimationFrame(splashRafId); splashRafId = null; }
+      if (splashTimerId) { clearTimeout(splashTimerId); splashTimerId = null; }
+    }
+
+    function dismissSplash() {
+      const overlay = document.getElementById('app-splash');
+      if (!overlay || overlay.classList.contains('hidden')) return;
+      if (splashTimerId) { clearTimeout(splashTimerId); splashTimerId = null; }
+      overlay.classList.add('splash-exit');
+      setTimeout(() => {
+        stopSplashLoop();
+        overlay.classList.add('hidden');
+        overlay.classList.remove('splash-exit');
+      }, 540);
+    }
+
+    function playSplash(durationMs = 1720) {
+      const overlay = document.getElementById('app-splash');
+      const canvas = document.getElementById('splash-canvas');
+      if (!overlay || !canvas) return;
+
+      stopSplashLoop();
+      overlay.classList.remove('hidden', 'splash-exit');
+
+      // 重新触发 CSS 弹簧与光效动画
+      overlay.querySelectorAll('.splash-icon-stage, .splash-prism-ring, .splash-prism-ring-2, .splash-sheen, .splash-title-anim, .splash-sub-anim, .splash-bar-fill').forEach(el => {
+        el.style.animation = 'none';
+        void el.offsetWidth;
+        el.style.animation = '';
+      });
+
+      const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const ctx = canvas.getContext('2d');
+      const dpr = Math.min(window.devicePixelRatio || 1, 3);
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      canvas.width = Math.floor(w * dpr);
+      canvas.height = Math.floor(h * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      const isDark = document.documentElement.classList.contains('dark');
+      const palette = isDark
+        ? ['rgba(56, 189, 248, ', 'rgba(34, 211, 238, ', 'rgba(45, 212, 191, ', 'rgba(147, 197, 253, ']
+        : ['rgba(37, 99, 235, ', 'rgba(14, 165, 233, ', 'rgba(6, 182, 212, ', 'rgba(20, 184, 166, '];
+
+      // 反重力上升光学星尘粒子（参照 Obsidian Prism starfield + Antigravity float）
+      const count = reduceMotion ? 16 : 44;
+      const particles = Array.from({ length: count }, () => ({
+        x: Math.random() * w,
+        y: Math.random() * h,
+        r: 1.0 + Math.random() * 2.4,
+        vy: -(0.35 + Math.random() * 0.95),
+        vx: (Math.random() - 0.5) * 0.25,
+        phase: Math.random() * Math.PI * 2,
+        speed: 0.03 + Math.random() * 0.04,
+        color: palette[Math.floor(Math.random() * palette.length)]
+      }));
+
+      const startTs = performance.now();
+      function frame(now) {
+        const t = (now - startTs) / 1000;
+        ctx.clearRect(0, 0, w, h);
+
+        // 柔和光学棱镜波纹弧线（Horizon Prism Wave）
+        const cx = w * 0.5;
+        const cy = h * 0.44;
+        const waveR = 54 + t * 145;
+        const waveAlpha = Math.max(0, 0.26 - t * 0.16);
+        if (waveAlpha > 0.005) {
+          ctx.beginPath();
+          ctx.arc(cx, cy, waveR, 0, Math.PI * 2);
+          ctx.strokeStyle = isDark ? `rgba(56, 189, 248, ${waveAlpha})` : `rgba(14, 165, 233, ${waveAlpha})`;
+          ctx.lineWidth = 1.25;
+          ctx.stroke();
+        }
+
+        // 上升星尘绘制
+        for (let i = 0; i < particles.length; i++) {
+          const p = particles[i];
+          if (!reduceMotion) {
+            p.y += p.vy;
+            p.x += p.vx + Math.sin(t * 1.4 + p.phase) * 0.18;
+            if (p.y < -12) { p.y = h + 12; p.x = Math.random() * w; }
+            if (p.x < -12) p.x = w + 12;
+            if (p.x > w + 12) p.x = -12;
+          }
+          const twinkle = 0.28 + 0.52 * (0.5 + 0.5 * Math.sin(t * 3.2 + p.phase));
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+          ctx.fillStyle = `${p.color}${(twinkle * (isDark ? 0.85 : 0.52)).toFixed(3)})`;
+          ctx.fill();
+        }
+
+        splashRafId = requestAnimationFrame(frame);
+      }
+      splashRafId = requestAnimationFrame(frame);
+
+      splashTimerId = setTimeout(dismissSplash, reduceMotion ? 650 : durationMs);
+    }
+
+    // 启动应用
+    initTheme();
+    initPrivacy();
+    loadState();
+    bindEvents();
+    document.getElementById('app-splash').addEventListener('click', dismissSplash);
+    document.getElementById('replay-splash-logo').addEventListener('click', () => playSplash(1850));
+    document.getElementById('replay-splash-btn').addEventListener('click', () => playSplash(1850));
+    executeRecurring(false, true);
+    switchTab('overview');
+    playSplash(1720);
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+    const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+    if (!isStandalone && /iPhone|iPad/.test(navigator.userAgent)) {
+      setTimeout(() => showToast('提示：请先「添加到主屏幕」再导入数据，Safari 与主屏幕版数据不互通', 'info'), 2200);
+    }
+    window.addEventListener('storage', (ev) => {
+      if (ev.key === STORAGE_KEY && ev.newValue && ev.newValue !== lastPersistedRaw) {
+        try {
+          state = sanitizeState(JSON.parse(ev.newValue)).state;
+          lastPersistedRaw = ev.newValue;
+          renderAll();
+          showToast('检测到其他窗口的数据更新，已同步', 'info');
+        } catch (e) {}
+      }
+    });
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then(reg => {
+          const promptUpdate = (worker) => {
+            openConfirm('发现新版本，点「确定」刷新升级（账单数据不受影响）。', () => worker.postMessage('SKIP_WAITING'));
+          };
+          if (reg.waiting && navigator.serviceWorker.controller) promptUpdate(reg.waiting);
+          reg.addEventListener('updatefound', () => {
+            const worker = reg.installing;
+            if (!worker) return;
+            worker.addEventListener('statechange', () => {
+              if (worker.state === 'installed' && navigator.serviceWorker.controller) promptUpdate(worker);
+            });
+          });
+        }).catch(() => {});
+        let refreshing = false;
+        navigator.serviceWorker.addEventListener('controllerchange', () => {
+          if (refreshing) return;
+          refreshing = true;
+          window.location.reload();
+        });
+      });
+    }

@@ -1,0 +1,823 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Personal Bill" />
+  <meta name="theme-color" content="#F2F7FB" />
+  <link rel="icon" type="image/svg+xml" href="icons/icon-192.svg" />
+  <link rel="apple-touch-icon" href="data:image/jpeg;base64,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" />
+  <link rel="manifest" href="manifest.json" />
+  <title>Personal Bill</title>
+  <link rel="stylesheet" href="app.css" />
+  <script src="vendor/chart.umd.min.js" integrity="sha384-9nhczxUqK87bcKHh20fSQcTGD4qq5GhayNYSYWqwBkINBhOfQLg/P5HG5lF1urn4" crossorigin="anonymous" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body class="bg-gemini-canvas text-slate-900 dark:text-slate-100 min-h-screen transition-colors duration-200 pb-28 md:pb-12 relative overflow-x-hidden">
+
+  <!-- 开屏动画层：Antigravity 反重力浮现 × Obsidian Prism 光学棱镜星尘 -->
+  <div id="app-splash" class="splash-overlay cursor-pointer select-none" role="dialog" aria-label="Personal Bill启动动画">
+    <canvas id="splash-canvas" class="absolute inset-0 w-full h-full pointer-events-none"></canvas>
+
+    <!-- 底部地平线极光光晕 -->
+    <div aria-hidden="true" class="absolute -bottom-24 left-1/2 -translate-x-1/2 w-[130vw] max-w-2xl h-56 rounded-full bg-gradient-to-r from-blue-500/25 via-cyan-400/35 to-teal-400/25 dark:from-blue-500/30 dark:via-cyan-400/35 dark:to-teal-400/25 blur-3xl pointer-events-none"></div>
+
+    <!-- 中心反重力悬浮主体 -->
+    <div class="relative z-10 flex flex-col items-center text-center">
+      <div class="relative flex items-center justify-center mb-6">
+        <!-- 光学棱镜脉冲环 -->
+        <span aria-hidden="true" class="splash-prism-ring absolute w-28 h-28 rounded-[34px] border border-sky-400/55 dark:border-cyan-300/45 shadow-[0_0_28px_rgba(56,189,248,0.28)]"></span>
+        <span aria-hidden="true" class="splash-prism-ring-2 absolute w-28 h-28 rounded-[34px] border border-cyan-300/40 dark:border-sky-300/30"></span>
+
+        <!-- Apple 超椭圆液态玻璃小猪徽章 -->
+        <div class="splash-icon-stage relative w-24 h-24 sm:w-28 sm:h-28 rounded-[28px] p-[3px] bg-gradient-to-br from-white/95 via-sky-200/75 to-cyan-300/70 dark:from-white/30 dark:via-sky-400/35 dark:to-teal-300/30 shadow-[0_22px_50px_-14px_rgba(14,165,233,0.42),inset_0_1.5px_1.5px_rgba(255,255,255,0.95)]">
+          <div class="relative w-full h-full rounded-[25px] overflow-hidden bg-sky-50 dark:bg-slate-900">
+            <img src="icons/icon-512.svg" alt="Personal Bill" class="w-full h-full object-cover" />
+            <!-- 切面水晶扫光 -->
+            <div aria-hidden="true" class="splash-sheen absolute inset-y-0 w-1/2 bg-gradient-to-r from-transparent via-white/70 to-transparent pointer-events-none"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 光学字标 -->
+      <h2 class="splash-title-anim text-2xl sm:text-3xl font-bold gemini-text-grad">Personal Bill</h2>
+      <p class="splash-sub-anim text-xs font-medium text-slate-500/90 dark:text-sky-200/70 tracking-[0.14em] mt-2">GLACIER PRISM · 本地优先账本</p>
+
+      <!-- 切面水晶细光条 -->
+      <div class="splash-sub-anim w-36 h-[2.5px] rounded-full bg-sky-900/10 dark:bg-white/10 overflow-hidden mt-6">
+        <div class="splash-bar-fill w-full h-full rounded-full bg-gradient-to-r from-[#2563EB] via-[#0EA5E9] to-[#14B8A6] shadow-[0_0_12px_rgba(14,165,233,0.75)]"></div>
+      </div>
+    </div>
+
+    <!-- 底部轻触跳过提示 -->
+    <p class="splash-sub-anim absolute bottom-[calc(1.5rem+env(safe-area-inset-bottom,0px))] text-[11px] text-slate-400/80 dark:text-slate-500 tracking-wide">轻触任意处立即进入</p>
+  </div>
+
+  <!-- 液态玻璃底层流光光球（淡雅蓝青冰川光晕） -->
+  <div aria-hidden="true" class="fixed inset-0 pointer-events-none -z-10 overflow-hidden">
+    <div class="orb-float absolute -top-24 -left-20 w-[26rem] h-[26rem] rounded-full bg-sky-300/25 dark:bg-blue-500/18 blur-3xl"></div>
+    <div class="orb-float-rev absolute top-1/4 -right-24 w-[28rem] h-[28rem] rounded-full bg-cyan-300/22 dark:bg-cyan-500/16 blur-3xl"></div>
+    <div class="orb-float absolute bottom-10 left-1/3 w-80 h-80 rounded-full bg-teal-200/20 dark:bg-teal-500/12 blur-3xl"></div>
+  </div>
+
+  <!-- 顶部 Apple Liquid Glass 导航栏 -->
+  <header class="sticky top-0 z-30 apple-glass border-b border-black/[0.06] dark:border-white/[0.08]">
+    <div class="max-w-7xl mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-3">
+      <!-- 品牌标识（高清小猪图标，点击可重播开屏动画） -->
+      <div class="flex items-center gap-2 sm:gap-3 min-w-0">
+        <button id="replay-splash-logo" type="button" title="点击重播开屏动画" class="w-9 h-9 sm:w-10 sm:h-10 rounded-[10px] sm:rounded-[11px] overflow-hidden shadow-sm ring-1 ring-white/80 dark:ring-white/[0.14] shrink-0 bg-sky-50 hover:scale-105 active:scale-95 transition-transform cursor-pointer">
+          <img src="icons/icon-512.svg" alt="Personal Bill图标" class="w-full h-full object-cover" />
+        </button>
+        <div class="min-w-0">
+          <h1 class="text-[14px] sm:text-base font-semibold tracking-[-0.02em] text-slate-900 dark:text-white truncate">Personal Bill</h1>
+          <p class="text-[11px] text-slate-400 dark:text-slate-500 hidden sm:flex items-center gap-1.5 leading-none mt-0.5">
+            <span class="w-1.5 h-1.5 rounded-full bg-sky-500 inline-block"></span>
+            本地优先 · Asia/Shanghai
+          </p>
+        </div>
+      </div>
+
+      <!-- 桌面端 Apple 分段胶囊导航 -->
+      <nav id="desktop-nav" class="hidden md:flex items-center gap-0.5 bg-white/45 dark:bg-white/[0.06] border border-white/70 dark:border-white/[0.1] backdrop-blur-md p-1 rounded-full shadow-inner">
+        <button data-tab="overview" class="tab-btn px-4 py-1.5 rounded-full text-xs font-medium transition-all cursor-pointer">总览与图表</button>
+        <button data-tab="balances" class="tab-btn px-4 py-1.5 rounded-full text-xs font-medium transition-all cursor-pointer">账户余额</button>
+        <button data-tab="calendar" class="tab-btn px-4 py-1.5 rounded-full text-xs font-medium transition-all cursor-pointer">日历账单</button>
+        <button data-tab="trips" class="tab-btn px-4 py-1.5 rounded-full text-xs font-medium transition-all cursor-pointer">出差报销</button>
+        <button data-tab="settings" class="tab-btn px-4 py-1.5 rounded-full text-xs font-medium transition-all cursor-pointer">预算·周期·导入</button>
+      </nav>
+
+      <!-- 全局右侧操作：隐私模式 + 主题切换 + 记一笔（液态玻璃） -->
+      <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <button id="privacy-toggle-btn" type="button" title="切换隐私模式（隐藏/显示金额）" class="lg-btn w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center text-slate-600 dark:text-slate-200 cursor-pointer shrink-0">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none"><path d="M2.5 12C4.5 7.8 8 5.5 12 5.5C16 5.5 19.5 7.8 21.5 12C19.5 16.2 16 18.5 12 18.5C8 18.5 4.5 16.2 2.5 12Z" stroke="currentColor" stroke-width="1.85" stroke-linejoin="round"/><circle cx="12" cy="12" r="2.8" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.85"/></svg>
+        </button>
+        <button id="theme-toggle-btn" type="button" title="切换深色/浅色主题" class="lg-btn w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center text-sm cursor-pointer shrink-0">
+          <svg class="w-4 h-4 text-[#0284C7]" viewBox="0 0 24 24" fill="none"><path d="M19.5 14.2A7.5 7.5 0 0 1 9.8 4.5A7.5 7.5 0 1 0 19.5 14.2Z" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/><path d="M16.5 5.2V7.2M15.5 6.2H17.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+        </button>
+        <button id="open-add-modal-btn" type="button" class="gemini-btn px-3 sm:px-4 py-1.5 sm:py-2 rounded-full text-white text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer shrink-0">
+          + 记一笔
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- 主内容区 -->
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+
+    <!-- ==================== TAB 1: 总览与图表 ==================== -->
+    <section id="tab-overview" class="tab-panel space-y-6">
+      <!-- 顶部筛选栏（移动端严格栅格，绝不重叠裁切） -->
+      <div class="apple-card rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] shadow-apple p-3.5 sm:p-4 grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2.5">
+        <div class="lg-segment col-span-2 sm:col-span-1 grid grid-cols-3 sm:inline-flex rounded-full p-1">
+          <button type="button" data-range="month" class="ov-range-btn px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-all cursor-pointer">按月</button>
+          <button type="button" data-range="year" class="ov-range-btn px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-all cursor-pointer">按年</button>
+          <button type="button" data-range="all" class="ov-range-btn px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-all cursor-pointer">全部</button>
+        </div>
+
+        <input id="ov-month-picker" type="month" class="lg-control col-span-2 sm:col-span-1 w-full sm:w-auto h-9 px-3.5 text-xs sm:text-sm font-medium rounded-full text-center sm:text-left" />
+        <select id="ov-year-picker" class="hidden lg-control col-span-2 sm:col-span-1 w-full sm:w-auto h-9 px-3.5 text-xs sm:text-sm font-medium rounded-full"></select>
+
+        <select id="ov-trip-filter" class="lg-control w-full sm:w-auto h-9 px-3 text-xs sm:text-sm rounded-full truncate">
+          <option value="">全部出差状态</option>
+        </select>
+
+        <select id="ov-account-filter" class="lg-control w-full sm:w-auto h-9 px-3 text-xs sm:text-sm rounded-full truncate">
+          <option value="">全部账户</option>
+        </select>
+
+        <div class="col-span-2 sm:col-span-1 sm:ml-auto flex items-center">
+          <button id="load-demo-btn" type="button" class="hidden lg-btn-sky w-full sm:w-auto h-9 inline-flex items-center justify-center gap-1.5 text-xs font-semibold px-4 rounded-full whitespace-nowrap cursor-pointer">
+            ✨ 加载体验示例数据
+          </button>
+        </div>
+      </div>
+
+      <!-- 每日可用额度提示条（深海蓝青渐变） -->
+      <div id="daily-allowance-banner" class="hidden relative overflow-hidden bg-gradient-to-r from-[#0F1E36] via-[#15365E] to-[#115E70] text-white rounded-[22px] p-5 flex flex-wrap items-center justify-between gap-4 shadow-lg border border-white/10">
+        <div class="relative z-10">
+          <div class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/15 text-[11px] font-medium text-sky-100 mb-2">
+            <span class="w-1.5 h-1.5 rounded-full bg-cyan-300"></span>
+            本月每日可用额度
+          </div>
+          <p id="daily-allowance-value" class="text-3xl font-bold tracking-[-0.03em] tabular-nums">¥0.00</p>
+        </div>
+        <div id="daily-allowance-meta" class="relative z-10 text-xs text-sky-100/90 sm:text-right bg-white/10 backdrop-blur px-4 py-2.5 rounded-2xl border border-white/10"></div>
+      </div>
+
+      <!-- 首屏资产主卡（Apple Wallet 液态棱镜风格） -->
+      <div class="liquid-prism-card relative overflow-hidden rounded-[26px] p-5 sm:p-6 space-y-4">
+        <div class="flex flex-wrap items-start justify-between gap-3">
+          <div class="min-w-0">
+            <div class="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-700/90 dark:text-sky-300">
+              <span class="w-2 h-2 rounded-full bg-gradient-to-r from-blue-500 to-cyan-400 shrink-0"></span>
+              总资产余额
+            </div>
+            <p id="kpi-assets" class="text-3xl sm:text-4xl font-bold tracking-[-0.035em] gemini-text-grad tabular-nums mt-1.5 truncate">¥0.00</p>
+          </div>
+          <div class="px-3.5 py-2 rounded-2xl bg-white/55 dark:bg-white/[0.08] border border-white/80 dark:border-white/[0.12] backdrop-blur-md text-right shrink-0 max-w-full">
+            <p class="text-[11px] font-medium text-slate-500 dark:text-slate-400">本期收支结余</p>
+            <p id="kpi-net" class="text-base sm:text-lg font-bold tracking-[-0.02em] tabular-nums mt-0.5 truncate">¥0.00</p>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3 pt-4 border-t border-sky-900/[0.07] dark:border-white/[0.1]">
+          <div class="min-w-0 overflow-hidden rounded-2xl bg-white/50 dark:bg-white/[0.05] border border-white/75 dark:border-white/[0.08] px-3.5 sm:px-4 py-3">
+            <div class="flex items-center justify-between gap-1.5">
+              <span class="text-xs font-medium text-slate-500 dark:text-slate-400 truncate">本期支出</span>
+              <span class="w-6 h-6 rounded-full bg-rose-500/10 text-rose-500 flex items-center justify-center shrink-0">
+                <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M2.25 6L9 12.75l4.286-4.286a11.948 11.948 0 014.306 6.43l.776 2.898m0 0l3.182-5.511m-3.182 5.51l-5.511-3.181"/></svg>
+              </span>
+            </div>
+            <p id="kpi-expense" class="text-base sm:text-xl font-bold tracking-[-0.025em] text-rose-600 dark:text-rose-400 tabular-nums mt-1.5 truncate">¥0.00</p>
+          </div>
+          <div class="min-w-0 overflow-hidden rounded-2xl bg-white/50 dark:bg-white/[0.05] border border-white/75 dark:border-white/[0.08] px-3.5 sm:px-4 py-3">
+            <div class="flex items-center justify-between gap-1.5">
+              <span class="text-xs font-medium text-slate-500 dark:text-slate-400 truncate">本期收入</span>
+              <span class="w-6 h-6 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M2.25 18L9 11.25l4.306 4.307a11.95 11.95 0 015.814-5.519l2.74-1.22m0 0l-5.94-2.28m5.94 2.28l-2.28 5.941"/></svg>
+              </span>
+            </div>
+            <p id="kpi-income" class="text-base sm:text-xl font-bold tracking-[-0.025em] text-emerald-600 dark:text-emerald-400 tabular-nums mt-1.5 truncate">¥0.00</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- 次级轻巧指标条（4 项等高整齐排列） -->
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div class="apple-card h-full rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] px-4 py-3.5 flex items-center justify-between gap-2">
+          <div class="min-w-0">
+            <p class="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">今日支出</p>
+            <p id="kpi-today" class="text-base sm:text-lg font-bold tracking-[-0.02em] text-rose-600 dark:text-rose-400 tabular-nums mt-0.5 truncate">¥0.00</p>
+          </div>
+          <span class="w-7 h-7 rounded-full bg-rose-500/10 text-rose-500 flex items-center justify-center shrink-0">
+            <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+          </span>
+        </div>
+
+        <div class="apple-card h-full rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] px-4 py-3.5 flex items-center justify-between gap-2">
+          <div class="min-w-0">
+            <p class="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">支出环比</p>
+            <p id="kpi-mom" class="text-base sm:text-lg font-bold tracking-[-0.02em] tabular-nums mt-0.5 truncate">—</p>
+          </div>
+          <span class="w-7 h-7 rounded-full bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 flex items-center justify-center shrink-0">
+            <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M3 13.125C3 12.504 3.504 12 4.125 12h2.25c.621 0 1.125.504 1.125 1.125v6.75C7.5 20.496 6.996 21 6.375 21h-2.25A1.125 1.125 0 013 19.875v-6.75zM9.75 8.625c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125v11.25c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V8.625zM16.5 4.125c0-.621.504-1.125 1.125-1.125h2.25C20.496 3 21 3.504 21 4.125v15.75c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V4.125z"/></svg>
+          </span>
+        </div>
+
+        <div class="apple-card h-full rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] px-4 py-3.5 flex items-center justify-between gap-2">
+          <div class="min-w-0">
+            <p class="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">记录笔数</p>
+            <p id="kpi-count" class="text-base sm:text-lg font-bold tracking-[-0.02em] tabular-nums mt-0.5 truncate">0 笔</p>
+          </div>
+          <span class="w-7 h-7 rounded-full bg-sky-500/10 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0">
+            <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M3.75 12h16.5m-16.5 3.75h16.5M3.75 19.5h16.5M5.625 4.5h12.75a1.875 1.875 0 010 3.75H5.625a1.875 1.875 0 010-3.75z"/></svg>
+          </span>
+        </div>
+
+        <div class="apple-card h-full rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] px-4 py-3.5 flex items-center justify-between gap-2">
+          <div class="min-w-0">
+            <p class="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">本期转账</p>
+            <p id="kpi-transfer" class="text-base sm:text-lg font-bold tracking-[-0.02em] text-slate-500 dark:text-slate-400 tabular-nums mt-0.5 truncate">¥0.00</p>
+          </div>
+          <span class="w-7 h-7 rounded-full bg-slate-500/10 text-slate-500 flex items-center justify-center shrink-0">
+            <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M7.5 21L3 16.5m0 0L7.5 12M3 16.5h13.5m0-13.5L21 7.5m0 0L16.5 12M21 7.5H7.5"/></svg>
+          </span>
+        </div>
+      </div>
+
+      <!-- 本月预算执行面板 -->
+      <div class="apple-card rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] shadow-apple p-5 sm:p-6">
+        <div class="flex items-center justify-between mb-4">
+          <h2 class="text-[15px] font-semibold tracking-[-0.015em]">本月预算执行</h2>
+          <button id="goto-budget-btn" type="button" class="lg-btn-sky text-xs font-semibold px-3 py-1.5 rounded-full whitespace-nowrap cursor-pointer">管理预算 →</button>
+        </div>
+        <div id="ov-budget-list" class="space-y-4"></div>
+      </div>
+
+      <!-- 图表与排行区 -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-5 items-stretch">
+        <!-- 支出分类环形图 -->
+        <div class="apple-card h-full flex flex-col rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] shadow-apple p-5 sm:p-6">
+          <div class="flex items-center justify-between mb-4">
+            <h2 class="text-[15px] font-semibold tracking-[-0.015em]">支出结构占比</h2>
+            <span class="text-[11px] px-2.5 py-0.5 rounded-full bg-slate-100 dark:bg-white/[0.06] text-slate-500">点击扇区筛选</span>
+          </div>
+          <div class="relative h-64 sm:h-72">
+            <canvas id="category-donut-chart"></canvas>
+            <div id="donut-empty" class="hidden absolute inset-0 flex flex-col items-center justify-center text-xs text-slate-400 gap-2.5">
+              <div class="w-14 h-14 rounded-full bg-gradient-to-br from-sky-500/10 via-cyan-500/10 to-teal-500/12 flex items-center justify-center text-sky-500">
+                <svg class="w-7 h-7" viewBox="0 0 24 24" fill="none">
+                  <circle cx="12" cy="12" r="8.2" stroke="currentColor" stroke-width="2" stroke-dasharray="14 6" stroke-linecap="round"/>
+                  <circle cx="12" cy="12" r="3.4" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.6"/>
+                </svg>
+              </div>
+              <span>本期暂无支出数据</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 分类支出排行 -->
+        <div class="apple-card h-full flex flex-col rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] shadow-apple p-5 sm:p-6">
+          <div class="flex items-center justify-between mb-4">
+            <h2 class="text-[15px] font-semibold tracking-[-0.015em]">分类支出排行</h2>
+            <span class="text-[11px] px-2.5 py-0.5 rounded-full bg-slate-100 dark:bg-white/[0.06] text-slate-500">点击查看明细</span>
+          </div>
+          <div id="ov-category-rank" class="space-y-2 max-h-72 overflow-y-auto pr-1"></div>
+        </div>
+      </div>
+
+      <!-- 单笔消费 Top 5 & 账户收支概览 -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-5 items-stretch">
+        <div class="apple-card h-full flex flex-col rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] shadow-apple p-5 sm:p-6">
+          <div class="flex items-center justify-between mb-4">
+            <h2 class="text-[15px] font-semibold tracking-[-0.015em]">单笔消费 Top 5</h2>
+            <span class="text-[11px] text-slate-400">点击直接编辑</span>
+          </div>
+          <div id="ov-top5-list" class="space-y-2.5"></div>
+        </div>
+
+        <div class="apple-card h-full flex flex-col rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] shadow-apple p-5 sm:p-6">
+          <div class="flex items-center justify-between mb-4">
+            <h2 class="text-[15px] font-semibold tracking-[-0.015em]">账户收支概览</h2>
+            <span class="text-[11px] text-slate-400">点击筛选明细</span>
+          </div>
+          <div id="ov-account-summary" class="space-y-2.5 max-h-72 overflow-y-auto pr-1"></div>
+        </div>
+      </div>
+
+      <!-- 最近流水与明细筛选条 -->
+      <div id="ov-records-section" class="apple-card rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] shadow-apple p-5 sm:p-6 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h2 class="text-[15px] font-semibold tracking-[-0.015em]">流水明细</h2>
+          <button id="reset-detail-filters-btn" type="button" class="lg-btn text-xs font-medium text-slate-600 dark:text-slate-300 px-3 py-1.5 rounded-full whitespace-nowrap cursor-pointer">重置明细筛选</button>
+        </div>
+
+        <!-- 明细筛选条 -->
+        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+          <select id="df-type" class="px-3.5 py-2 text-xs rounded-xl lg-control">
+            <option value="">全部类型</option>
+            <option value="expense">仅支出</option>
+            <option value="income">仅收入</option>
+            <option value="transfer">仅转账</option>
+          </select>
+          <select id="df-category" class="px-3.5 py-2 text-xs rounded-xl lg-control">
+            <option value="">全部分类</option>
+          </select>
+          <select id="df-account" class="px-3.5 py-2 text-xs rounded-xl lg-control">
+            <option value="">全部账户</option>
+          </select>
+          <select id="df-reimbursed" class="px-3.5 py-2 text-xs rounded-xl lg-control">
+            <option value="">全部报销状态</option>
+            <option value="pending">仅待报销</option>
+            <option value="done">仅已报销</option>
+          </select>
+          <input id="df-keyword" type="text" placeholder="搜索备注 / 分类 / 出差..." class="col-span-2 sm:col-span-1 px-3.5 py-2 text-xs rounded-xl lg-control" />
+        </div>
+
+        <!-- 移动端原生按日分组账单流 -->
+        <div id="ov-records-mobile" class="md:hidden space-y-4"></div>
+
+        <!-- 桌面端流水表格 -->
+        <div class="hidden md:block overflow-x-auto -mx-2 px-2">
+          <table class="w-full text-left border-collapse text-xs sm:text-sm">
+            <thead>
+              <tr class="border-b border-black/[0.06] dark:border-white/[0.08] text-slate-400 text-[11px] uppercase tracking-wider">
+                <th class="py-3 pr-3 font-medium">时间</th>
+                <th class="py-3 px-2 font-medium">分类</th>
+                <th class="py-3 px-2 font-medium text-right">金额</th>
+                <th class="py-3 px-2 font-medium">账户</th>
+                <th class="py-3 px-2 font-medium">备注</th>
+                <th class="py-3 px-2 font-medium">出差 / 报销</th>
+                <th class="py-3 pl-2 font-medium text-right">操作</th>
+              </tr>
+            </thead>
+            <tbody id="ov-records-tbody" class="divide-y divide-black/[0.04] dark:divide-white/[0.06]"></tbody>
+          </table>
+        </div>
+
+        <div class="flex items-center justify-between pt-1 text-xs text-slate-500">
+          <span id="ov-records-count">显示 0 条</span>
+          <button id="ov-toggle-all-btn" type="button" class="hidden lg-btn-sky px-3.5 py-1.5 rounded-full text-xs font-semibold cursor-pointer">查看全部</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 2: 账户余额 ==================== -->
+    <section id="tab-balances" class="tab-panel hidden space-y-6">
+      <!-- 账户卡片网格 -->
+      <div id="balance-cards-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4"></div>
+
+      <!-- 三个操作表单（等高底部对齐） -->
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-5 items-stretch">
+        <!-- 1. 设置/校准基准余额 -->
+        <form id="calibrate-balance-form" class="apple-card h-full flex flex-col rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] shadow-apple p-5 gap-3.5">
+          <h3 class="text-[15px] font-semibold">设置 / 校准基准余额</h3>
+          <div class="min-w-0">
+            <label class="block text-xs font-medium text-slate-500 mb-1">账户</label>
+            <input id="cal-account" list="account-datalist" required placeholder="如：微信" class="w-full px-3.5 py-2 text-xs sm:text-sm rounded-xl lg-control" />
+          </div>
+          <div class="min-w-0">
+            <label class="block text-xs font-medium text-slate-500 mb-1">基准余额（¥）</label>
+            <input id="cal-amount" type="number" step="0.01" required placeholder="0.00" class="w-full px-3.5 py-2 text-xs sm:text-sm rounded-xl lg-control" />
+          </div>
+          <div class="min-w-0">
+            <label class="block text-xs font-medium text-slate-500 mb-1">基准时点（Asia/Shanghai）</label>
+            <input id="cal-asof" type="datetime-local" required class="w-full px-3 py-2 text-xs sm:text-sm rounded-xl lg-control" />
+          </div>
+          <button type="submit" class="mt-auto lg-btn-ink w-full py-2.5 rounded-full text-xs font-semibold cursor-pointer">保存校准</button>
+        </form>
+
+        <!-- 2. 手动增减一笔余额 -->
+        <form id="adjust-balance-form" class="apple-card h-full flex flex-col rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] shadow-apple p-5 gap-3.5">
+          <h3 class="text-[15px] font-semibold">手动增减一笔余额</h3>
+          <div class="min-w-0">
+            <label class="block text-xs font-medium text-slate-500 mb-1">账户</label>
+            <input id="adj-account" list="account-datalist" required placeholder="如：银行卡" class="w-full px-3.5 py-2 text-xs sm:text-sm rounded-xl lg-control" />
+          </div>
+          <div class="min-w-0">
+            <label class="block text-xs font-medium text-slate-500 mb-1">增减金额（正数增加，负数减少）</label>
+            <input id="adj-delta" type="number" step="0.01" required placeholder="如：+500 或 -120" class="w-full px-3.5 py-2 text-xs sm:text-sm rounded-xl lg-control" />
+          </div>
+          <div class="min-w-0">
+            <label class="block text-xs font-medium text-slate-500 mb-1">备注</label>
+            <input id="adj-note" type="text" placeholder="如：余额盘点调整" class="w-full px-3.5 py-2 text-xs sm:text-sm rounded-xl lg-control" />
+          </div>
+          <button type="submit" class="mt-auto lg-btn-sky w-full py-2.5 rounded-full text-xs font-semibold cursor-pointer">生成调整记录</button>
+        </form>
+
+        <!-- 3. 手动录入工资 -->
+        <form id="salary-form" class="apple-card h-full flex flex-col rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] shadow-apple p-5 gap-3.5">
+          <h3 class="text-[15px] font-semibold">手动录入工资</h3>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div class="min-w-0">
+              <label class="block text-xs font-medium text-slate-500 mb-1">工资金额（¥）</label>
+              <input id="sal-amount" type="number" step="0.01" min="0.01" required placeholder="15000" class="w-full px-3 py-2 text-xs sm:text-sm rounded-xl lg-control" />
+            </div>
+            <div class="min-w-0">
+              <label class="block text-xs font-medium text-slate-500 mb-1">发薪日期</label>
+              <input id="sal-date" type="date" required class="w-full px-3 py-2 text-xs sm:text-sm rounded-xl lg-control" />
+            </div>
+          </div>
+          <div class="min-w-0">
+            <label class="block text-xs font-medium text-slate-500 mb-1">入账账户</label>
+            <input id="sal-account" list="account-datalist" required value="银行卡" class="w-full px-3.5 py-2 text-xs sm:text-sm rounded-xl lg-control" />
+          </div>
+          <div class="min-w-0">
+            <label class="block text-xs font-medium text-slate-500 mb-1">备注</label>
+            <input id="sal-note" type="text" placeholder="如：12月工资" class="w-full px-3.5 py-2 text-xs sm:text-sm rounded-xl lg-control" />
+          </div>
+          <button type="submit" class="mt-auto gemini-btn w-full py-2.5 rounded-full text-white text-xs font-semibold shadow-gemini transition cursor-pointer">录入工资</button>
+        </form>
+      </div>
+
+      <!-- 近期工资记录 + 余额变动明细 -->
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+        <div class="apple-card rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] shadow-apple p-5">
+          <h3 class="text-[15px] font-semibold mb-3.5">近期工资 / 收入记录</h3>
+          <div id="salary-list" class="space-y-2.5 max-h-80 overflow-y-auto pr-1"></div>
+        </div>
+
+        <div class="lg:col-span-2 apple-card rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] shadow-apple p-5">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-3.5">
+            <h3 class="text-[15px] font-semibold">余额变动明细</h3>
+            <select id="bal-ledger-account" class="px-3.5 py-1.5 text-xs rounded-full lg-control">
+              <option value="">全部账户</option>
+            </select>
+          </div>
+          <div class="overflow-x-auto max-h-80 overflow-y-auto">
+            <table class="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr class="border-b border-black/[0.06] dark:border-white/[0.08] text-slate-400 uppercase text-[11px]">
+                  <th class="py-2.5 pr-2 font-medium">时间</th>
+                  <th class="py-2.5 px-2 font-medium">账户</th>
+                  <th class="py-2.5 px-2 font-medium">类型/分类</th>
+                  <th class="py-2.5 px-2 text-right font-medium">变动额</th>
+                  <th class="py-2.5 pl-2 font-medium">备注</th>
+                </tr>
+              </thead>
+              <tbody id="balance-ledger-tbody" class="divide-y divide-black/[0.04] dark:divide-white/[0.06]"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: 日历账单 ==================== -->
+    <section id="tab-calendar" class="tab-panel hidden space-y-6">
+      <div class="apple-card rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] shadow-apple p-3.5 sm:p-6">
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
+          <div class="flex items-center gap-2">
+            <button id="cal-prev-month" type="button" class="lg-btn px-3.5 py-1.5 rounded-full text-xs font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap cursor-pointer">← 上月</button>
+            <h2 id="cal-month-title" class="text-base sm:text-lg font-semibold px-2 tabular-nums">2026年12月</h2>
+            <button id="cal-next-month" type="button" class="lg-btn px-3.5 py-1.5 rounded-full text-xs font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap cursor-pointer">下月 →</button>
+          </div>
+          <div class="flex items-center gap-3">
+            <div class="hidden sm:flex items-center gap-1.5 text-[11px] text-slate-400">
+              <span>少</span>
+              <span class="w-3 h-3 rounded-full bg-sky-100 dark:bg-sky-950/60"></span>
+              <span class="w-3 h-3 rounded-full bg-rose-100 dark:bg-rose-950/70"></span>
+              <span class="w-3 h-3 rounded-full bg-rose-200 dark:bg-rose-900/80"></span>
+              <span class="w-3 h-3 rounded-full bg-rose-300 dark:bg-rose-800"></span>
+              <span>多</span>
+            </div>
+            <button id="cal-today-btn" type="button" class="lg-btn-sky px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap cursor-pointer">回到本月</button>
+          </div>
+        </div>
+
+        <!-- 星期表头 -->
+        <div class="grid grid-cols-7 gap-1 sm:gap-2 text-center text-xs text-slate-400 font-medium mb-2">
+          <div>一</div><div>二</div><div>三</div><div>四</div><div>五</div><div>六</div><div>日</div>
+        </div>
+        <!-- 日历格子 -->
+        <div id="calendar-grid" class="grid grid-cols-7 gap-1 sm:gap-2"></div>
+      </div>
+
+      <!-- 当日流水面板 -->
+      <div class="apple-card rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] shadow-apple p-5 sm:p-6">
+        <div class="flex items-center justify-between mb-4">
+          <h3 id="cal-selected-title" class="text-[15px] font-semibold">点击上方日期查看当日账单</h3>
+          <button id="cal-add-day-btn" type="button" class="hidden gemini-btn text-xs px-4 py-1.5 rounded-full text-white font-semibold shadow-sm transition cursor-pointer">+ 补记当日</button>
+        </div>
+        <div id="cal-day-records" class="space-y-2.5"></div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 4: 出差报销 ==================== -->
+    <section id="tab-trips" class="tab-panel hidden space-y-6">
+      <!-- 出差汇总 KPI -->
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div class="apple-card rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] shadow-apple p-5">
+          <p class="text-xs font-medium text-slate-500">出差总支出</p>
+          <p id="trip-kpi-total" class="text-2xl font-bold tracking-[-0.025em] text-rose-600 dark:text-rose-400 tabular-nums mt-2">¥0.00</p>
+        </div>
+        <div class="apple-card rounded-[22px] border border-amber-400/25 shadow-apple p-5">
+          <p class="text-xs font-medium text-amber-700 dark:text-amber-300">待报销金额</p>
+          <p id="trip-kpi-pending" class="text-2xl font-bold tracking-[-0.025em] text-amber-600 dark:text-amber-400 tabular-nums mt-2">¥0.00</p>
+        </div>
+        <div class="apple-card rounded-[22px] border border-emerald-400/25 shadow-apple p-5">
+          <p class="text-xs font-medium text-emerald-700 dark:text-emerald-300">已报销金额</p>
+          <p id="trip-kpi-done" class="text-2xl font-bold tracking-[-0.025em] text-emerald-600 dark:text-emerald-400 tabular-nums mt-2">¥0.00</p>
+        </div>
+      </div>
+
+      <!-- 出差汇总表 -->
+      <div class="apple-card rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] shadow-apple p-5 sm:p-6">
+        <h3 class="text-[15px] font-semibold mb-4">出差项目汇总</h3>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-xs sm:text-sm">
+            <thead>
+              <tr class="border-b border-black/[0.06] dark:border-white/[0.08] text-slate-400 text-[11px] uppercase">
+                <th class="py-2.5 pr-3 font-medium">出差标签</th>
+                <th class="py-2.5 px-2 text-right font-medium">总支出</th>
+                <th class="py-2.5 px-2 text-right font-medium">待报销</th>
+                <th class="py-2.5 px-2 text-right font-medium">已报销</th>
+                <th class="py-2.5 px-2 text-right font-medium">笔数</th>
+                <th class="py-2.5 pl-2 text-right font-medium">整次批量操作</th>
+              </tr>
+            </thead>
+            <tbody id="trip-summary-tbody" class="divide-y divide-black/[0.04] dark:divide-white/[0.06]"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- 出差明细与批量勾选 -->
+      <div class="apple-card rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] shadow-apple p-5 sm:p-6 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-2">
+            <select id="trip-filter-name" class="px-3.5 py-1.5 text-xs rounded-full lg-control">
+              <option value="">全部出差</option>
+            </select>
+            <select id="trip-filter-status" class="px-3.5 py-1.5 text-xs rounded-full lg-control">
+              <option value="">全部状态</option>
+              <option value="pending">仅待报销</option>
+              <option value="done">仅已报销</option>
+            </select>
+          </div>
+
+          <div class="flex items-center gap-2">
+            <button id="trip-batch-done-btn" type="button" class="gemini-btn px-4 py-1.5 rounded-full text-white text-xs font-semibold shadow-sm transition cursor-pointer">✓ 勾选标记已报销</button>
+            <button id="trip-batch-undo-btn" type="button" class="lg-btn px-4 py-1.5 rounded-full text-xs font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap cursor-pointer">↺ 勾选取消报销</button>
+          </div>
+        </div>
+
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-xs sm:text-sm">
+            <thead>
+              <tr class="border-b border-black/[0.06] dark:border-white/[0.08] text-slate-400 text-[11px] uppercase">
+                <th class="py-2.5 pr-2 w-8"><input id="trip-check-all" type="checkbox" class="rounded accent-sky-500" /></th>
+                <th class="py-2.5 px-2 font-medium">时间</th>
+                <th class="py-2.5 px-2 font-medium">出差标签</th>
+                <th class="py-2.5 px-2 font-medium">分类</th>
+                <th class="py-2.5 px-2 text-right font-medium">金额</th>
+                <th class="py-2.5 px-2 font-medium">备注</th>
+                <th class="py-2.5 pl-2 text-right font-medium">状态</th>
+              </tr>
+            </thead>
+            <tbody id="trip-detail-tbody" class="divide-y divide-black/[0.04] dark:divide-white/[0.06]"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 5: 预算 · 周期 · 导入 ==================== -->
+    <section id="tab-settings" class="tab-panel hidden space-y-6">
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-5 items-stretch">
+        <!-- 预算设置 -->
+        <div class="apple-card h-full flex flex-col rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] shadow-apple p-5 sm:p-6 space-y-4">
+          <h3 class="text-[15px] font-semibold">月度预算设置</h3>
+          <form id="budget-form" class="grid grid-cols-2 sm:grid-cols-[1fr_120px_auto] gap-2">
+            <select id="budget-category" class="w-full px-3 py-2 text-xs rounded-xl lg-control"></select>
+            <input id="budget-limit" type="number" step="0.01" min="0" required placeholder="月限额 ¥" class="w-full px-3 py-2 text-xs rounded-xl lg-control" />
+            <button type="submit" class="col-span-2 sm:col-span-1 gemini-btn px-4 py-2 rounded-full text-white text-xs font-semibold shadow-sm transition cursor-pointer">保存预算</button>
+          </form>
+          <div id="settings-budget-list" class="space-y-2"></div>
+        </div>
+
+        <!-- 周期固定账单 -->
+        <div class="apple-card h-full flex flex-col rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] shadow-apple p-5 sm:p-6 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h3 class="text-[15px] font-semibold">周期固定账单（每月自动入账）</h3>
+            <div class="flex flex-wrap gap-1.5">
+              <button id="run-recurring-due-btn" type="button" class="lg-btn-sky px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap cursor-pointer">立即执行到期项</button>
+              <button id="run-recurring-force-btn" type="button" class="lg-btn px-3.5 py-1.5 rounded-full text-xs font-medium text-slate-700 dark:text-slate-200 whitespace-nowrap cursor-pointer">强制执行全部</button>
+            </div>
+          </div>
+
+          <form id="recurring-form" class="grid grid-cols-2 sm:grid-cols-3 gap-2">
+            <input id="rec-name" type="text" required placeholder="名称（如：房租）" class="w-full px-3 py-2 text-xs rounded-xl lg-control" />
+            <select id="rec-type" class="w-full px-3 py-2 text-xs rounded-xl lg-control">
+              <option value="expense">支出</option>
+              <option value="income">收入</option>
+            </select>
+            <select id="rec-category" class="w-full px-3 py-2 text-xs rounded-xl lg-control"></select>
+            <input id="rec-amount" type="number" step="0.01" min="0.01" required placeholder="金额 ¥" class="w-full px-3 py-2 text-xs rounded-xl lg-control" />
+            <input id="rec-account" list="account-datalist" required value="微信" placeholder="账户" class="w-full px-3 py-2 text-xs rounded-xl lg-control" />
+            <input id="rec-day" type="number" min="1" max="28" required placeholder="每月几号(1-28)" class="w-full px-3 py-2 text-xs rounded-xl lg-control" />
+            <input id="rec-note" type="text" placeholder="备注（可选）" class="col-span-2 w-full px-3 py-2 text-xs rounded-xl lg-control" />
+            <button type="submit" class="col-span-2 sm:col-span-1 gemini-btn px-3 py-2 rounded-full text-white text-xs font-semibold cursor-pointer">+ 新增规则</button>
+          </form>
+
+          <div id="recurring-list" class="space-y-2 max-h-64 overflow-y-auto pr-1"></div>
+        </div>
+      </div>
+
+      <!-- 导入、导出、备份 -->
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-5 items-stretch">
+        <!-- 导入微信/支付宝账单 -->
+        <div class="apple-card h-full flex flex-col rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] shadow-apple p-5 sm:p-6 gap-3.5">
+          <h3 class="text-[15px] font-semibold">导入微信 / 支付宝账单</h3>
+          <p class="text-xs text-slate-500 leading-relaxed">支持 CSV 与 XLSX，自动识别表头、收支方向、账户归一与分类猜测。</p>
+          <label class="group flex flex-col items-center justify-center gap-2 border-2 border-dashed border-slate-200 dark:border-white/[0.12] hover:border-sky-500 hover:bg-sky-500/[0.05] rounded-2xl p-6 text-center cursor-pointer transition">
+            <input id="import-file-input" type="file" accept=".csv,.xlsx,.xls" class="hidden" />
+            <div class="w-10 h-10 rounded-full bg-sky-500/12 text-sky-600 dark:text-sky-300 flex items-center justify-center group-hover:scale-105 transition">
+              <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5"/></svg>
+            </div>
+            <span class="text-xs font-semibold text-sky-600 dark:text-sky-300">选择 CSV / XLSX 账单文件</span>
+          </label>
+          <div id="import-result-box" class="hidden text-xs p-3 rounded-xl bg-sky-500/[0.08] border border-sky-400/25 text-sky-700 dark:text-sky-300"></div>
+        </div>
+
+        <!-- 导出 CSV -->
+        <div class="apple-card h-full flex flex-col rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] shadow-apple p-5 sm:p-6 gap-3.5">
+          <h3 class="text-[15px] font-semibold">导出 CSV 账单</h3>
+          <p class="text-xs text-slate-500 leading-relaxed">内置公式注入防护（= + - @ 自动转义），可直接用 Excel 打开。</p>
+          <div class="space-y-2.5">
+            <select id="export-scope" class="w-full px-3.5 py-2 text-xs rounded-xl lg-control">
+              <option value="all">全部记录</option>
+              <option value="month">按指定月份</option>
+              <option value="year">按指定年份</option>
+              <option value="trip">按指定出差</option>
+            </select>
+            <input id="export-month" type="month" class="hidden w-full px-3.5 py-2 text-xs rounded-xl lg-control" />
+            <select id="export-year" class="hidden w-full px-3.5 py-2 text-xs rounded-xl lg-control"></select>
+            <select id="export-trip" class="hidden w-full px-3.5 py-2 text-xs rounded-xl lg-control"></select>
+          </div>
+          <button id="export-csv-btn" type="button" class="mt-auto lg-btn-ink w-full py-2.5 rounded-full text-xs font-semibold cursor-pointer">下载 CSV 文件</button>
+        </div>
+
+        <!-- 备份与数据迁移 -->
+        <div class="apple-card h-full flex flex-col rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] shadow-apple p-5 sm:p-6 gap-3.5">
+          <h3 class="text-[15px] font-semibold">备份与本地数据管理</h3>
+          <p id="backup-status-text" class="text-xs text-slate-500 leading-relaxed">数据只存在本机。建议定期导出 JSON 完整备份存到 iCloud/文件，换机或误删主屏幕图标时可恢复。</p>
+          <p id="export-status-text" class="text-xs text-slate-500 leading-relaxed"></p>
+          <div class="grid grid-cols-2 gap-2">
+            <button id="manual-backup-csv-btn" type="button" class="gemini-btn py-2.5 px-3 rounded-full text-white text-xs font-semibold transition cursor-pointer">CSV 全量备份</button>
+            <button id="backup-json-btn" type="button" class="lg-btn-ink py-2.5 px-3 rounded-full text-xs font-semibold cursor-pointer">JSON 完整导出</button>
+          </div>
+          <div class="flex items-center gap-2">
+            <label class="lg-btn flex-1 text-center py-2 px-3 rounded-full text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">
+              <input id="restore-json-input" type="file" accept=".json" class="hidden" />
+              恢复 JSON 备份
+            </label>
+            <button id="settings-demo-btn" type="button" class="lg-btn-sky py-2 px-3.5 rounded-full text-xs font-semibold whitespace-nowrap cursor-pointer">加载示例</button>
+          </div>
+          <button id="replay-splash-btn" type="button" class="lg-btn w-full py-2.5 px-3 rounded-full text-sky-700 dark:text-sky-300 text-xs font-semibold cursor-pointer">✨ 重播开屏动画（Antigravity × Prism）</button>
+          <div id="backup-history-list" class="text-[11px] text-slate-400 space-y-1 max-h-24 overflow-y-auto pt-1"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- 移动端底部 Apple Music 风格液态玻璃悬浮胶囊 TabBar -->
+  <nav id="mobile-nav" class="md:hidden fixed mobile-dock-safe inset-x-4 max-w-md mx-auto z-30 liquid-dock rounded-full p-[5px]">
+    <div class="relative grid grid-cols-5 items-center">
+      <!-- 滑动液态玻璃水滴透镜 -->
+      <div id="mobile-nav-lens" class="liquid-lens"></div>
+
+      <button data-tab="overview" data-idx="0" class="tab-btn-mobile relative z-10 py-2 flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-all active:scale-95 cursor-pointer">
+        <svg class="w-[21px] h-[21px] transition-transform duration-300" viewBox="0 0 24 24" fill="none">
+          <path d="M12 3.5A8.5 8.5 0 1 0 20.5 12H13.5A1.5 1.5 0 0 1 12 10.5V3.5Z" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M15.2 4.2A8.5 8.5 0 0 1 19.8 8.8H16.2A1 1 0 0 1 15.2 7.8V4.2Z" fill="currentColor" fill-opacity="0.34" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle cx="8.8" cy="14.2" r="1" fill="currentColor"/>
+        </svg>
+        <span class="leading-none tracking-tight">总览</span>
+      </button>
+
+      <button data-tab="balances" data-idx="1" class="tab-btn-mobile relative z-10 py-2 flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-all active:scale-95 cursor-pointer">
+        <svg class="w-[21px] h-[21px] transition-transform duration-300" viewBox="0 0 24 24" fill="none">
+          <rect x="3.5" y="6" width="17" height="13" rx="4.5" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.85"/>
+          <path d="M6.5 6V5.5A2.5 2.5 0 0 1 9 3H15A2.5 2.5 0 0 1 17.5 5.5V6" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"/>
+          <rect x="14" y="10.2" width="6.5" height="4.6" rx="2.3" fill="currentColor" fill-opacity="0.28" stroke="currentColor" stroke-width="1.65"/>
+          <circle cx="16.4" cy="12.5" r="0.95" fill="currentColor"/>
+        </svg>
+        <span class="leading-none tracking-tight">账户</span>
+      </button>
+
+      <button data-tab="calendar" data-idx="2" class="tab-btn-mobile relative z-10 py-2 flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-all active:scale-95 cursor-pointer">
+        <svg class="w-[21px] h-[21px] transition-transform duration-300" viewBox="0 0 24 24" fill="none">
+          <rect x="3.5" y="5.5" width="17" height="15" rx="4.5" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.85"/>
+          <path d="M8 3.5V6.8M16 3.5V6.8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+          <path d="M3.8 10H20.2" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/>
+          <circle cx="9" cy="14" r="1.15" fill="currentColor"/>
+          <circle cx="12" cy="14" r="1.15" fill="currentColor" fill-opacity="0.5"/>
+          <circle cx="15" cy="14" r="1.15" fill="currentColor" fill-opacity="0.5"/>
+          <circle cx="9" cy="17.2" r="1.15" fill="currentColor" fill-opacity="0.5"/>
+          <circle cx="12" cy="17.2" r="1.15" fill="currentColor"/>
+        </svg>
+        <span class="leading-none tracking-tight">日历</span>
+      </button>
+
+      <button data-tab="trips" data-idx="3" class="tab-btn-mobile relative z-10 py-2 flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-all active:scale-95 cursor-pointer">
+        <svg class="w-[21px] h-[21px] transition-transform duration-300" viewBox="0 0 24 24" fill="none">
+          <rect x="4.5" y="7" width="15" height="12.5" rx="4" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.85"/>
+          <path d="M9 7V5.4A2.4 2.4 0 0 1 11.4 3H12.6A2.4 2.4 0 0 1 15 5.4V7" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"/>
+          <path d="M9 11.2V15.5M15 11.2V15.5" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>
+          <path d="M8 19.5V21M16 19.5V21" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+        </svg>
+        <span class="leading-none tracking-tight">出差</span>
+      </button>
+
+      <button data-tab="settings" data-idx="4" class="tab-btn-mobile relative z-10 py-2 flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-all active:scale-95 cursor-pointer">
+        <svg class="w-[21px] h-[21px] transition-transform duration-300" viewBox="0 0 24 24" fill="none">
+          <path d="M12 4.2C13.1 4.2 13.7 5.2 14.5 5.7C15.3 6.2 16.5 5.9 17.3 6.7C18.1 7.5 17.8 8.7 18.3 9.5C18.8 10.3 19.8 10.9 19.8 12C19.8 13.1 18.8 13.7 18.3 14.5C17.8 15.3 18.1 16.5 17.3 17.3C16.5 18.1 15.3 17.8 14.5 18.3C13.7 18.8 13.1 19.8 12 19.8C10.9 19.8 10.3 18.8 9.5 18.3C8.7 17.8 7.5 18.1 6.7 17.3C5.9 16.5 6.2 15.3 5.7 14.5C5.2 13.7 4.2 13.1 4.2 12C4.2 10.9 5.2 10.3 5.7 9.5C6.2 8.7 5.9 7.5 6.7 6.7C7.5 5.9 8.7 6.2 9.5 5.7C10.3 5.2 10.9 4.2 12 4.2Z" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.85" stroke-linejoin="round"/>
+          <circle cx="12" cy="12" r="2.8" fill="currentColor" fill-opacity="0.28" stroke="currentColor" stroke-width="1.85"/>
+        </svg>
+        <span class="leading-none tracking-tight">设置</span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- 账户 & 出差 datalist -->
+  <datalist id="account-datalist"></datalist>
+  <datalist id="trip-datalist"></datalist>
+
+  <!-- 全局：记一笔 / 编辑（iOS 底部抽屉 + 桌面居中弹窗） -->
+  <div id="expense-modal" class="hidden fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="sheet-enter liquid-modal w-full max-w-md rounded-t-[30px] sm:rounded-[30px] border-t sm:border border-white/85 dark:border-white/[0.14] overflow-hidden">
+      <!-- iOS 底部抽屉小横条 -->
+      <div class="sm:hidden flex justify-center pt-2.5 pb-1">
+        <span class="w-10 h-1 rounded-full bg-slate-400/45 dark:bg-white/25"></span>
+      </div>
+      <div class="px-6 py-3.5 sm:py-4 border-b border-black/[0.05] dark:border-white/[0.08] flex items-center justify-between">
+        <h3 id="modal-title" class="text-base font-semibold tracking-[-0.015em]">记一笔</h3>
+        <button id="close-modal-btn" type="button" class="lg-btn w-8 h-8 rounded-full text-slate-500 dark:text-slate-300 flex items-center justify-center cursor-pointer">✕</button>
+      </div>
+
+      <form id="expense-modal-form" class="px-6 pt-4 pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))] sm:py-6 space-y-4 max-h-[84vh] overflow-y-auto">
+        <input id="m-id" type="hidden" />
+
+        <!-- Apple 分段类型切换 -->
+        <div class="lg-segment grid grid-cols-3 gap-1 p-1 rounded-full">
+          <button type="button" data-mtype="expense" class="m-type-btn py-2 rounded-full text-xs font-semibold transition-all cursor-pointer">支出</button>
+          <button type="button" data-mtype="income" class="m-type-btn py-2 rounded-full text-xs font-semibold transition-all cursor-pointer">收入</button>
+          <button type="button" data-mtype="transfer" class="m-type-btn py-2 rounded-full text-xs font-semibold transition-all cursor-pointer">转账</button>
+        </div>
+
+        <!-- 超大居中金额输入区 -->
+        <div class="rounded-2xl bg-white/60 dark:bg-white/[0.04] border border-white/80 dark:border-white/[0.09] px-4 py-3 text-center">
+          <label for="m-amount" class="block text-[11px] font-medium text-slate-400 mb-1">输入金额</label>
+          <div class="flex items-baseline justify-center gap-1">
+            <span class="text-2xl font-bold text-slate-400">¥</span>
+            <input id="m-amount" type="number" inputmode="decimal" step="0.01" min="0" required placeholder="0.00" class="w-full max-w-[220px] text-center text-3xl sm:text-4xl font-bold tracking-[-0.03em] tabular-nums bg-transparent focus:outline-none text-slate-900 dark:text-white placeholder:text-slate-300 dark:placeholder:text-slate-600" />
+          </div>
+        </div>
+
+        <!-- 快捷分类点选网格（同步隐藏 select 保持表单兼容） -->
+        <div>
+          <label class="block text-xs font-medium text-slate-500 mb-2">选择分类</label>
+          <select id="m-category" class="hidden"></select>
+          <div id="m-category-grid" class="grid grid-cols-5 gap-2"></div>
+        </div>
+
+        <div id="m-account-row" class="grid grid-cols-1 gap-3">
+          <div class="min-w-0">
+            <label id="m-account-label" class="block text-xs font-medium text-slate-500 mb-1">账户</label>
+            <input id="m-account" list="account-datalist" required value="微信" class="w-full px-3.5 py-2 text-sm rounded-xl lg-control" />
+          </div>
+          <div id="m-transfer-to-wrap" class="hidden min-w-0">
+            <label class="block text-xs font-medium text-slate-500 mb-1">转入账户</label>
+            <input id="m-transfer-to" list="account-datalist" placeholder="如：银行卡" class="w-full px-3.5 py-2 text-sm rounded-xl lg-control" />
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-500 mb-1">发生时间（Asia/Shanghai）</label>
+          <input id="m-time" type="datetime-local" required class="w-full px-3.5 py-2 text-sm rounded-xl lg-control" />
+        </div>
+
+        <div id="m-trip-row" class="grid grid-cols-1 gap-3 items-end">
+          <div class="min-w-0">
+            <label class="block text-xs font-medium text-slate-500 mb-1">出差标签（留空=非出差）</label>
+            <input id="m-trip" list="trip-datalist" placeholder="如：上海出差12月" class="w-full px-3.5 py-2 text-sm rounded-xl lg-control" />
+          </div>
+          <label id="m-reimbursed-wrap" class="hidden flex items-center gap-2 pb-2.5 text-xs font-semibold cursor-pointer">
+            <input id="m-reimbursed" type="checkbox" class="rounded accent-sky-500 w-4 h-4" />
+            已报销
+          </label>
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-500 mb-1">备注</label>
+          <input id="m-note" type="text" placeholder="写点说明..." class="w-full px-3.5 py-2 text-sm rounded-xl lg-control" />
+        </div>
+
+        <div class="pt-2 flex items-center justify-between gap-2">
+          <button id="m-delete-btn" type="button" class="hidden lg-btn-danger px-4 py-2 rounded-full text-xs font-semibold cursor-pointer">删除</button>
+          <div class="ml-auto flex items-center gap-2">
+            <button id="m-cancel-btn" type="button" class="lg-btn px-4 py-2 rounded-full text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">取消</button>
+            <button type="submit" class="gemini-btn px-5 py-2 rounded-full text-white text-xs font-semibold shadow-gemini transition cursor-pointer">保存</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 通用确认弹窗（替代 confirm） -->
+  <div id="confirm-modal" class="hidden fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-md flex items-center justify-center p-4">
+    <div class="modal-enter liquid-modal w-full max-w-xs rounded-[26px] border border-white/80 dark:border-white/[0.14] p-5 space-y-4">
+      <p id="confirm-message" class="text-sm font-semibold"></p>
+      <div class="flex justify-end gap-2">
+        <button id="confirm-cancel-btn" type="button" class="lg-btn px-4 py-1.5 rounded-full text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">取消</button>
+        <button id="confirm-ok-btn" type="button" class="px-4 py-1.5 rounded-full bg-gradient-to-b from-rose-500 to-rose-600 hover:brightness-105 active:scale-95 border border-white/30 shadow-[inset_0_1px_1px_rgba(255,255,255,0.45),0_6px_14px_-4px_rgba(225,29,72,0.42)] text-white text-xs font-semibold transition cursor-pointer">确认</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast 容器 -->
+  <div id="toast-container" class="fixed top-20 right-4 z-50 space-y-2 pointer-events-none"></div>
+</body>
+</html>
