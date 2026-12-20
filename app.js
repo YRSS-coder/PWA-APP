@@ -1,3 +1,8 @@
+// 开屏兜底：无论后续初始化是否出错，4 秒后强制隐藏开屏层，防卡死
+    setTimeout(() => {
+      const ov = document.getElementById('app-splash');
+      if (ov && !ov.classList.contains('hidden')) ov.classList.add('hidden');
+    }, 4000);
 // =========================================================================
     // 1. 常量与 Asia/Shanghai 时区工具
     // =========================================================================
@@ -2472,9 +2477,13 @@
             });
           });
         }).catch(() => {});
+        // 首次安装时 clients.claim() 也会触发 controllerchange，此时绝不能刷新，
+        // 否则开屏动画播完又重载、看起来像卡在开屏循环。只有已有旧 SW 控制
+        // 页面（即真更新）时才刷新。
+        const hadController = !!navigator.serviceWorker.controller;
         let refreshing = false;
         navigator.serviceWorker.addEventListener('controllerchange', () => {
-          if (refreshing) return;
+          if (!hadController || refreshing) return;
           refreshing = true;
           window.location.reload();
         });

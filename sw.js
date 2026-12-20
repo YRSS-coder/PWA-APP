@@ -1,5 +1,5 @@
 // Personal Bill Service Worker：真离线缓存，更新需用户确认
-const CACHE_NAME = 'personal-bill-yrss-v1';
+const CACHE_NAME = 'personal-bill-yrss-v2';
 const CACHE_PREFIX = 'personal-bill-yrss-';
 const PRECACHE = [
   './',
@@ -14,6 +14,9 @@ const PRECACHE = [
 ];
 
 self.addEventListener('install', (event) => {
+  // 立即激活新版：更新检查发生在页面加载时，此时用户还没开始编辑，
+  // 自动刷新一次比弹窗确认更可靠（也避免更新提示被开屏层遮挡）。
+  self.skipWaiting();
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) =>
       Promise.all(PRECACHE.map((url) =>
