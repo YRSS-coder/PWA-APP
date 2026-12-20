@@ -2446,7 +2446,14 @@
     document.getElementById('replay-splash-btn').addEventListener('click', () => playSplash(1850));
     executeRecurring(false, true);
     switchTab('overview');
-    playSplash(1720);
+    let splashPlayed = false;
+    try { splashPlayed = sessionStorage.getItem('pb_splash_played') === '1'; sessionStorage.setItem('pb_splash_played', '1'); } catch (e) {}
+    if (splashPlayed) {
+      const ov = document.getElementById('app-splash');
+      if (ov) ov.classList.add('hidden');
+    } else {
+      playSplash(1720);
+    }
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
     if (!isStandalone && /iPhone|iPad/.test(navigator.userAgent)) {
@@ -2477,15 +2484,8 @@
             });
           });
         }).catch(() => {});
-        // 首次安装时 clients.claim() 也会触发 controllerchange，此时绝不能刷新，
-        // 否则开屏动画播完又重载、看起来像卡在开屏循环。只有已有旧 SW 控制
-        // 页面（即真更新）时才刷新。
-        const hadController = !!navigator.serviceWorker.controller;
-        let refreshing = false;
-        navigator.serviceWorker.addEventListener('controllerchange', () => {
-          if (!hadController || refreshing) return;
-          refreshing = true;
-          window.location.reload();
-        });
+        // 新版 SW 激活后不刷新当前页（下次打开自然用新版缓存），
+        // 避免任何情况下的开屏重载循环。
+        navigator.serviceWorker.addEventListener('controllerchange', () => {});
       });
     }
