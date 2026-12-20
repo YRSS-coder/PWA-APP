@@ -1566,12 +1566,12 @@
       if (type === 'income') return '收入';
       if (type === 'transfer') return '转账';
       const s = String(text || '');
-      if (/美团|饿了么|餐|饭|面|咖啡|奶茶|星巴克|瑞幸|麦当劳|肯德基|外卖|食堂|烧烤|火锅|面包|水果|便利店|罗森|全家|7-11/.test(s)) return '餐饮';
+      if (/美团|饿了么|餐|饭|面|咖啡|奶茶|星巴克|瑞幸|麦当劳|肯德基|外卖|食堂|烧烤|火锅|面包|水果|罗森|全家|7-11/.test(s)) return '餐饮';
       if (/地铁|公交|滴滴|打车|出租|高铁|火车|铁路|12306|机票|航空|加油|停车|高速|共享单车|哈啰/.test(s)) return '交通';
       if (/酒店|宾馆|民宿|亚朵|全季|如家|汉庭|华住|万豪|希尔顿/.test(s)) return '住宿';
-      if (/超市|日用|淘宝|京东|拼多多|屈臣氏|名创|纸巾|洗发|生活|快递/.test(s)) return '日用';
+      if (/超市|便利店|日用|淘宝|京东|拼多多|屈臣氏|名创|纸巾|洗发|生活|快递/.test(s)) return '日用';
       if (/房租|物业|水费|电费|燃气|宽带|暖气|家政/.test(s)) return '居住';
-      if (/医院|药房|药店|诊所|挂号|体检|医疗|牙科/.test(s)) return '医疗';
+      if (/医院|药房|药店|诊所|挂号|体检|医疗|牙科|药/.test(s)) return '医疗';
       if (/电影|游戏|Steam|腾讯视频|爱奇艺|网易云|KTV|门票|演出|酒吧|旅游/.test(s)) return '娱乐';
       if (/书|课程|培训|学费|考试|极客|得到|知乎|软件|订阅|ChatGPT|Claude/.test(s)) return '学习';
       if (/出差|差旅|报销/.test(s)) return '出差';
@@ -3800,6 +3800,54 @@
       splashTimerId = setTimeout(dismissSplash, reduceMotion ? 650 : durationMs);
     }
 
+    // URL 参数预填（支持 OCR 快捷指令一键唤起记一笔）
+    function applyUrlPrefill() {
+      let params;
+      try {
+        params = new URLSearchParams(window.location.search);
+      } catch (e) {
+        return false;
+      }
+      const keys = ['amount', 'note', 'account', 'category', 'type'];
+      if (!keys.some(k => params.has(k))) return false;
+
+      const rawType = safeStr(params.get('type'), 20).trim().toLowerCase();
+      const type = (rawType === 'income' || rawType === 'transfer' || rawType === 'expense') ? rawType : 'expense';
+      const rawAmt = safeStr(params.get('amount'), 40).replace(/[¥￥,\s]/g, '');
+      const parsedAmt = rawAmt ? safeAmount(rawAmt) : null;
+      const amount = (parsedAmt !== null && parsedAmt > 0) ? parsedAmt : null;
+      const note = safeStr(params.get('note'), 500).trim();
+      const account = safeStr(params.get('account'), 60).trim() || '微信';
+      const rawCat = safeStr(params.get('category'), 30).trim();
+
+      const validCats = type === 'income' ? ['收入'] : type === 'transfer' ? ['转账'] : EXPENSE_CATEGORIES;
+      const category = (rawCat && validCats.includes(rawCat))
+        ? rawCat
+        : guessCategory(note, type);
+
+      // 清除已消费的 URL 参数，防止刷新重复弹窗
+      try {
+        keys.forEach(k => params.delete(k));
+        const qs = params.toString();
+        const cleanUrl = `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash || ''}`;
+        window.history.replaceState(null, '', cleanUrl);
+      } catch (e) {}
+
+      openExpenseModal(null);
+      setModalType(type, { skipRenders: true });
+      renderModalCategoryGrid(validCats, category);
+      renderModalAccountChips(account, '');
+      const amtEl = document.getElementById('m-amount');
+      const noteEl = document.getElementById('m-note');
+      if (amtEl) {
+        amtEl.value = amount !== null ? String(amount) : '';
+        modalAmountTouched = amount !== null;
+      }
+      if (noteEl) noteEl.value = note;
+      syncModalMetaPills();
+      return true;
+    }
+
     // 启动应用（等 defer 脚本如 Chart.js 就绪后再初始化，顶层 4s 开屏兜底已提前启动）
     function bootApp() {
       initTheme();
@@ -3809,9 +3857,10 @@
       document.getElementById('app-splash').addEventListener('click', dismissSplash);
       executeRecurring(false, true);
       switchTab('overview');
+      const hasPrefill = applyUrlPrefill();
       let splashPlayed = false;
       try { splashPlayed = sessionStorage.getItem('pb_splash_played') === '1'; sessionStorage.setItem('pb_splash_played', '1'); } catch (e) {}
-      if (splashPlayed) {
+      if (splashPlayed || hasPrefill) {
         stopSplashLoop();
         const ov = document.getElementById('app-splash');
         if (ov) { ov.classList.add('hidden'); ov.style.display = 'none'; }
