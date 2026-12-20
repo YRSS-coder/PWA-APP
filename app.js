@@ -148,9 +148,25 @@
         return true;
       } catch (e) { return false; }
     }
-    function commitState(next) {
-      if (!tryWriteState(next)) return false;
+    let stateVersion = 0;
+    let lastSyncedVersion = -1;
+
+    function commitState(next, opts = {}) {
+      if (!tryWriteState(next)) {
+        if (!opts.silentError) {
+          showToast('保存失败：本地存储可能已满，未改动现有数据', 'error');
+          let snapshot = '';
+          try { snapshot = JSON.stringify({ schemaVersion: SCHEMA_VERSION, exportedAt: new Date().toISOString(), ...next }, null, 2); } catch (e) {}
+          if (snapshot) {
+            openConfirm('本地存储写入失败（可能空间已满）。点「确定」立即导出待保存数据的 JSON 备份。', () => {
+              forceDownloadTextFile('ledger_emergency_backup.json', snapshot, 'application/json;charset=utf-8');
+            });
+          }
+        }
+        return false;
+      }
       state = next;
+      stateVersion++;
       return true;
     }
     function storageUsage() {
@@ -316,25 +332,14 @@
           const parsed = JSON.parse(raw);
           state = sanitizeState(parsed).state;
           lastPersistedRaw = raw;
+          stateVersion++;
         }
       } catch (e) {
         if (raw) { try { localStorage.setItem(CORRUPT_KEY, raw); } catch (e2) {} }
         state = { expenses: [], budgets: [], recurring: [], balances: [], backups: [] };
+        stateVersion++;
         setTimeout(() => showToast('本地数据损坏，已隔离备份原始数据，请用 JSON 备份恢复', 'error'), 600);
       }
-    }
-
-    function saveState() {
-      if (tryWriteState(state)) return true;
-      showToast('保存失败：本地存储可能已满，正在回滚到上次保存状态', 'error');
-      const snapshot = exportJsonPayload();
-      openConfirm('本地存储写入失败（可能空间已满）。点「确定」立即导出当前数据 JSON 备份；随后将回滚到上次成功保存的状态。', () => {
-        downloadTextFile('ledger_emergency_backup.json', snapshot, 'application/json;charset=utf-8');
-      });
-      if (lastPersistedRaw) {
-        try { state = sanitizeState(JSON.parse(lastPersistedRaw)).state; } catch (e) {}
-      }
-      return false;
     }
 
     // =========================================================================
@@ -524,6 +529,24 @@
     // 5. 数据同步下拉选项
     // =========================================================================
     function syncDatalistsAndSelects() {
+      if (stateVersion === lastSyncedVersion) {
+        const ovCat = document.getElementById('ov-category-filter');
+        if (ovCat) ovCat.value = ui.ovCategory;
+        const ovAcc = document.getElementById('ov-account-filter');
+        if (ovAcc) ovAcc.value = ui.ovAccount;
+        const dfAcc = document.getElementById('df-account');
+        if (dfAcc) dfAcc.value = ui.dfAccount;
+        const dfCat = document.getElementById('df-category');
+        if (dfCat) dfCat.value = ui.dfCategory;
+        const tripName = document.getElementById('trip-filter-name');
+        if (tripName) tripName.value = ui.tripFilterName;
+        const balAcc = document.getElementById('bal-ledger-account');
+        if (balAcc) balAcc.value = ui.balLedgerAccount;
+        const ovYear = document.getElementById('ov-year-picker');
+        if (ovYear && Array.from(ovYear.options).some(o => o.value === ui.ovYear)) ovYear.value = ui.ovYear;
+        return;
+      }
+      lastSyncedVersion = stateVersion;
       const accounts = getAllAccounts();
       const trips = getAllTrips();
       const years = getAllYears();
@@ -707,6 +730,8 @@
     }
 
     function renderOverviewBudgets(now) {
+      const heading = document.getElementById('ov-budget-list')?.closest('.apple-card')?.querySelector('h2');
+      if (heading) heading.textContent = `本月预算执行（${now.ym}）`;
       const thisMonthExpenses = state.expenses.filter(e => e.type === 'expense' && toShanghaiParts(e.occurred_at)?.ym === now.ym);
       const totalUsedCents = thisMonthExpenses.reduce((s, e) => s + centsOf(e.amount), 0);
       const totalUsed = fromCents(totalUsedCents);
@@ -744,7 +769,7 @@
         const over = usedCents > limitCents;
         const label = b.category === '__TOTAL__' ? '📌 月度总预算' : escapeHtml(b.category);
         const barColor = ui.privacyMode
-          ? 'from-slate-300 to-slate-400 dark:from-slate-600 dark:to-slate-500'
+          ? 'from-slate-400 to-slate-600'
           : (over ? 'from-rose-500 to-rose-600' : pct > 80 ? 'from-amber-400 to-amber-500' : 'from-[#3B82F6] via-[#0EA5E9] to-[#14B8A6]');
         const badgeCls = ui.privacyMode
           ? 'bg-slate-200/70 text-slate-500 dark:bg-white/[0.08] dark:text-slate-400'
@@ -842,6 +867,10 @@
         el.innerHTML = `<div class="py-10 text-center text-xs text-slate-400">本期暂无支出记录</div>`;
         return;
       }
+      if (ui.privacyMode) {
+        el.innerHTML = `<div class="py-10 text-center text-xs text-slate-400">隐私模式下已隐藏分类排行</div>`;
+        return;
+      }
       el.innerHTML = catList.map((c, idx) => {
         const pct = totalExpense > 0 ? (c.amount / totalExpense) * 100 : 0;
         const color = CHART_COLORS[idx % CHART_COLORS.length];
@@ -868,6 +897,10 @@
 
     function renderTop5(filtered) {
       const el = document.getElementById('ov-top5-list');
+      if (ui.privacyMode) {
+        el.innerHTML = `<p class="text-xs text-slate-400 py-8 text-center">隐私模式下已隐藏单笔消费排行</p>`;
+        return;
+      }
       const top5 = filtered
         .filter(e => e.type === 'expense')
         .sort((a, b) => centsOf(b.amount) - centsOf(a.amount))
@@ -1150,7 +1183,7 @@
           ? 'bg-amber-500/12 text-amber-700 dark:text-amber-300'
           : (b.as_of ? accent.badge : 'bg-slate-100 dark:bg-white/[0.06] text-slate-400');
         return `
-        <div data-drawer-account="${escapeHtml(b.account)}" role="button" tabindex="0" class="drawer-trigger apple-card relative overflow-hidden rounded-[22px] border ${isPending ? 'border-amber-400/35' : 'border-black/[0.05] dark:border-white/[0.08]'} shadow-apple hover:shadow-apple-hover p-5 space-y-3">
+        <div data-drawer-account="${escapeHtml(b.account)}" role="button" tabindex="0" class="drawer-trigger apple-card relative overflow-hidden rounded-[22px] border ${isPending ? 'border-amber-400/25' : 'border-black/[0.05] dark:border-white/[0.08]'} shadow-apple hover:shadow-apple-hover p-5 space-y-3">
           <div class="absolute inset-x-0 top-0 h-1 bg-gradient-to-r ${isPending ? 'from-amber-400 to-amber-500' : accent.bar}"></div>
           <div class="flex items-center justify-between gap-2">
             <span class="text-sm font-semibold truncate inline-flex items-center gap-1">${escapeHtml(b.account)}<span class="drawer-chevron text-xs text-slate-400">›</span></span>
@@ -1387,13 +1420,19 @@
         sumTbody.querySelectorAll('[data-trip-all-done]').forEach(btn => {
           btn.addEventListener('click', (ev) => {
             ev.stopPropagation();
-            batchUpdateReimburseByTrip(btn.dataset.tripAllDone, true);
+            const tripName = btn.dataset.tripAllDone;
+            openConfirm(`确定将「${tripName}」下全部支出标记为已报销吗？`, () => {
+              batchUpdateReimburseByTrip(tripName, true);
+            });
           });
         });
         sumTbody.querySelectorAll('[data-trip-all-undo]').forEach(btn => {
           btn.addEventListener('click', (ev) => {
             ev.stopPropagation();
-            batchUpdateReimburseByTrip(btn.dataset.tripAllUndo, false);
+            const tripName = btn.dataset.tripAllUndo;
+            openConfirm(`确定将「${tripName}」下全部支出取消报销（恢复待报销）吗？`, () => {
+              batchUpdateReimburseByTrip(tripName, false);
+            });
           });
         });
       }
@@ -1836,7 +1875,7 @@
             next.expenses.push(rec);
             success++;
           }
-          if (!commitState(next)) {
+          if (!commitState(next, { silentError: true })) {
             showToast('导入保存失败（本地存储可能已满），未入账', 'error');
             return;
           }
@@ -2178,10 +2217,8 @@
     function closeExpenseModal() {
       document.getElementById('expense-modal').classList.add('hidden');
       document.body.classList.remove('modal-open');
-      if (activeClipDraftId) {
-        markClipDraftConsumed(activeClipDraftId);
-        activeClipDraftId = null;
-      }
+      // 取消/误触关闭不作废 draftId，允许重新点击「粘贴记账」补记（仅保存成功才登记已消费）
+      activeClipDraftId = null;
     }
 
     function deleteExpenseWithConfirm(id) {
@@ -2314,7 +2351,7 @@
             ? 'bg-amber-500/12 text-amber-700 dark:text-amber-300'
             : (b.as_of ? accent.badge : 'bg-slate-100 dark:bg-white/[0.06] text-slate-400');
           return `
-            <button type="button" data-dr-account="${escapeHtml(b.account)}" class="w-full text-left flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-white/55 dark:bg-white/[0.04] hover:bg-white/85 dark:hover:bg-white/[0.08] border ${isPending ? 'border-amber-400/35' : 'border-white/75 dark:border-white/[0.08]'} transition active:scale-[0.99] cursor-pointer">
+            <button type="button" data-dr-account="${escapeHtml(b.account)}" class="w-full text-left flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-white/55 dark:bg-white/[0.04] hover:bg-white/85 dark:hover:bg-white/[0.08] border ${isPending ? 'border-amber-400/25' : 'border-white/75 dark:border-white/[0.08]'} transition active:scale-[0.99] cursor-pointer">
               <div class="min-w-0">
                 <div class="flex items-center gap-2">
                   <span class="text-sm font-semibold text-slate-900 dark:text-white truncate">${escapeHtml(b.account)}</span>
@@ -2595,15 +2632,17 @@
         const top5 = [...monthExpenses].sort((a, b) => centsOf(b.amount) - centsOf(a.amount)).slice(0, 5);
         titleEl.textContent = '每日可用额度';
         subEl.textContent = `${now.ym} · 剩余 ${remainDays} 天`;
-        const listHtml = top5.length === 0
-          ? `<p class="text-xs text-slate-400 py-8 text-center">本月暂无支出</p>`
-          : `<div class="rounded-2xl bg-white/55 dark:bg-white/[0.04] border border-white/75 dark:border-white/[0.08] divide-y divide-black/[0.04] dark:divide-white/[0.06] overflow-hidden">${top5.map(renderDrawerRecordRow).join('')}</div>`;
+        const listHtml = ui.privacyMode
+          ? `<p class="text-xs text-slate-400 py-8 text-center">隐私模式下已隐藏本月前 5 大额支出</p>`
+          : (top5.length === 0
+            ? `<p class="text-xs text-slate-400 py-8 text-center">本月暂无支出</p>`
+            : `<div class="rounded-2xl bg-white/55 dark:bg-white/[0.04] border border-white/75 dark:border-white/[0.08] divide-y divide-black/[0.04] dark:divide-white/[0.06] overflow-hidden">${top5.map(renderDrawerRecordRow).join('')}</div>`);
         bodyEl.innerHTML = `
           <div class="rounded-2xl bg-white/60 dark:bg-white/[0.05] border border-white/80 dark:border-white/[0.1] p-4 grid grid-cols-2 gap-3 text-xs">
             <div><p class="text-[11px] text-slate-400">月度总预算</p><p class="font-bold tabular-nums mt-0.5">${formatMoney(fromCents(limitC))}</p></div>
             <div class="text-right"><p class="text-[11px] text-slate-400">每日可用</p><p class="font-bold tabular-nums text-sky-600 dark:text-sky-300 mt-0.5">${formatMoney(daily)}</p></div>
             <div><p class="text-[11px] text-slate-400">今日已花</p><p class="font-semibold tabular-nums text-rose-600 dark:text-rose-400 mt-0.5">${formatMoney(fromCents(todayC))}</p></div>
-            <div class="text-right"><p class="text-[11px] text-slate-400">预算剩余</p><p class="font-semibold tabular-nums ${remainC >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'} mt-0.5">${formatMoney(fromCents(remainC))}</p></div>
+            <div class="text-right"><p class="text-[11px] text-slate-400">预算剩余</p><p class="font-semibold tabular-nums ${ui.privacyMode ? 'text-slate-400' : (remainC >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400')} mt-0.5">${formatMoney(fromCents(remainC))}</p></div>
           </div>
           <p class="text-xs font-semibold text-slate-600 dark:text-slate-300 pt-1">本月前 5 大额支出</p>
           ${listHtml}`;
@@ -3600,7 +3639,7 @@
           catch (err) { showToast('JSON 备份文件格式无效', 'error'); return; }
           const n = cleaned.state.expenses.length;
           openConfirm(`恢复将覆盖现有 ${state.expenses.length} 条流水及全部配置，换成备份中的 ${n} 条${cleaned.dropped ? `（另有 ${cleaned.dropped} 条异常记录将被丢弃）` : ''}。确定继续吗？`, () => {
-            if (!commitState(cleaned.state)) {
+            if (!commitState(cleaned.state, { silentError: true })) {
               showToast('恢复保存失败（本地存储可能已满），原数据未动', 'error');
               return;
             }
@@ -3623,10 +3662,12 @@
         }
         openConfirm(`确定清空全部数据吗？将永久删除 ${expN} 条流水、${budN} 项预算、${balN} 个余额校准、${recN} 条周期规则、${bakN} 条导出记录，且无法撤销！强烈建议先点「JSON 完整导出」备份。`, () => {
           const empty = { expenses: [], budgets: [], recurring: [], balances: [], backups: [] };
-          if (!commitState(empty)) {
+          if (!commitState(empty, { silentError: true })) {
             showToast('清空保存失败，原数据未动', 'error');
             return;
           }
+          try { localStorage.removeItem(CLIP_CONSUMED_KEY); } catch (e) {}
+          activeClipDraftId = null;
           ui.calAsOfDirty = false;
           renderAll();
           showToast('已清空全部本地数据');
@@ -3897,6 +3938,9 @@
           return;
         }
         openExpenseModal(null);
+        if (parsed.account && parsed.account !== PENDING_ACC && !modalCustomAccounts.includes(parsed.account)) {
+          modalCustomAccounts.push(parsed.account);
+        }
         setModalType(parsed.type, { skipRenders: true });
         const validCats = parsed.type === 'income' ? ['收入'] : EXPENSE_CATEGORIES;
         renderModalCategoryGrid(validCats, parsed.category);
@@ -3945,6 +3989,7 @@
           try {
             state = sanitizeState(JSON.parse(ev.newValue)).state;
             lastPersistedRaw = ev.newValue;
+            stateVersion++;
             renderAll();
             showToast('检测到其他窗口的数据更新，已同步', 'info');
           } catch (e) {}
