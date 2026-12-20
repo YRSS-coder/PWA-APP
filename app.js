@@ -3800,36 +3800,46 @@
       splashTimerId = setTimeout(dismissSplash, reduceMotion ? 650 : durationMs);
     }
 
-    // URL 参数预填（支持 OCR 快捷指令一键唤起记一笔）
+    // URL 参数预填（同时支持 query ?amount=... 与 hash #/add?amount=...，hash 优先于 query）
     function applyUrlPrefill() {
-      let params;
+      let searchParams;
+      let hashParams = null;
+      const rawHash = window.location.hash || '';
       try {
-        params = new URLSearchParams(window.location.search);
+        searchParams = new URLSearchParams(window.location.search);
+        const qIdx = rawHash.indexOf('?');
+        if (qIdx >= 0) {
+          hashParams = new URLSearchParams(rawHash.slice(qIdx + 1));
+        }
       } catch (e) {
         return false;
       }
       const keys = ['amount', 'note', 'account', 'category', 'type'];
-      if (!keys.some(k => params.has(k))) return false;
+      const hasHashPrefill = !!(hashParams && keys.some(k => hashParams.has(k)));
+      const hasSearchPrefill = keys.some(k => searchParams.has(k));
+      if (!hasHashPrefill && !hasSearchPrefill) return false;
 
-      const rawType = safeStr(params.get('type'), 20).trim().toLowerCase();
+      const getParam = (k) => (hashParams && hashParams.has(k)) ? hashParams.get(k) : searchParams.get(k);
+      const rawType = safeStr(getParam('type'), 20).trim().toLowerCase();
       const type = (rawType === 'income' || rawType === 'transfer' || rawType === 'expense') ? rawType : 'expense';
-      const rawAmt = safeStr(params.get('amount'), 40).replace(/[¥￥,\s]/g, '');
+      const rawAmt = safeStr(getParam('amount'), 40).replace(/[¥￥,\s]/g, '');
       const parsedAmt = rawAmt ? safeAmount(rawAmt) : null;
       const amount = (parsedAmt !== null && parsedAmt > 0) ? parsedAmt : null;
-      const note = safeStr(params.get('note'), 500).trim();
-      const account = safeStr(params.get('account'), 60).trim() || '微信';
-      const rawCat = safeStr(params.get('category'), 30).trim();
+      const note = safeStr(getParam('note'), 500).trim();
+      const account = safeStr(getParam('account'), 60).trim() || '微信';
+      const rawCat = safeStr(getParam('category'), 30).trim();
 
       const validCats = type === 'income' ? ['收入'] : type === 'transfer' ? ['转账'] : EXPENSE_CATEGORIES;
       const category = (rawCat && validCats.includes(rawCat))
         ? rawCat
         : guessCategory(note, type);
 
-      // 清除已消费的 URL 参数，防止刷新重复弹窗
+      // 清除已消费的 hash / query 参数，防止刷新重复弹窗
       try {
-        keys.forEach(k => params.delete(k));
-        const qs = params.toString();
-        const cleanUrl = `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash || ''}`;
+        keys.forEach(k => searchParams.delete(k));
+        const qs = searchParams.toString();
+        const cleanHash = hasHashPrefill ? '' : rawHash;
+        const cleanUrl = `${window.location.pathname}${qs ? `?${qs}` : ''}${cleanHash}`;
         window.history.replaceState(null, '', cleanUrl);
       } catch (e) {}
 
@@ -3884,6 +3894,13 @@
       });
       window.addEventListener('pageshow', (ev) => {
         if (ev.persisted) dismissSplash();
+      });
+      window.addEventListener('hashchange', () => {
+        if (applyUrlPrefill()) {
+          stopSplashLoop();
+          const ov = document.getElementById('app-splash');
+          if (ov) { ov.classList.add('hidden'); ov.style.display = 'none'; }
+        }
       });
       if ('serviceWorker' in navigator) {
         window.addEventListener('load', () => {
