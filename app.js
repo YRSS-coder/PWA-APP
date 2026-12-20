@@ -290,6 +290,7 @@
     };
 
     let categoryChart = null;
+    let donutRetryTimer = null;
 
     function loadState() {
       let raw = null;
@@ -741,10 +742,19 @@
     function renderDonutChart(catList) {
       const emptyEl = document.getElementById('donut-empty');
       const canvas = document.getElementById('category-donut-chart');
+      if (donutRetryTimer) { clearTimeout(donutRetryTimer); donutRetryTimer = null; }
       if (categoryChart) { categoryChart.destroy(); categoryChart = null; }
 
-      if (catList.length === 0 || typeof Chart === 'undefined') {
+      if (catList.length === 0) {
         emptyEl.classList.remove('hidden');
+        return;
+      }
+      if (typeof Chart === 'undefined') {
+        emptyEl.classList.remove('hidden');
+        donutRetryTimer = setTimeout(() => {
+          donutRetryTimer = null;
+          if (typeof Chart !== 'undefined') renderDonutChart(catList);
+        }, 300);
         return;
       }
       emptyEl.classList.add('hidden');
