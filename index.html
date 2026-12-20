@@ -14,8 +14,8 @@
   <link rel="manifest" href="manifest.json" />
   <title>Personal Bill</title>
   <link rel="stylesheet" href="app.css" />
-  <script src="vendor/chart.umd.min.js" integrity="sha384-9nhczxUqK87bcKHh20fSQcTGD4qq5GhayNYSYWqwBkINBhOfQLg/P5HG5lF1urn4" crossorigin="anonymous" defer></script>
   <script src="app.js" defer></script>
+  <script src="vendor/chart.umd.min.js" integrity="sha384-9nhczxUqK87bcKHh20fSQcTGD4qq5GhayNYSYWqwBkINBhOfQLg/P5HG5lF1urn4" crossorigin="anonymous" defer></script>
 </head>
 <body class="bg-gemini-canvas text-slate-900 dark:text-slate-100 min-h-screen transition-colors duration-200 pb-28 md:pb-12 relative overflow-x-hidden">
 
@@ -596,7 +596,7 @@
             <select id="rec-category" class="w-full px-3 py-2 text-xs rounded-xl lg-control"></select>
             <input id="rec-amount" type="number" step="0.01" min="0.01" required placeholder="金额 ¥" class="w-full px-3 py-2 text-xs rounded-xl lg-control" />
             <input id="rec-account" list="account-datalist" required value="微信" placeholder="账户" class="w-full px-3 py-2 text-xs rounded-xl lg-control" />
-            <input id="rec-day" type="number" min="1" max="28" required placeholder="每月几号(1-28)" class="w-full px-3 py-2 text-xs rounded-xl lg-control" />
+            <input id="rec-day" type="number" min="1" max="31" required placeholder="每月几号(1-31)" class="w-full px-3 py-2 text-xs rounded-xl lg-control" />
             <input id="rec-note" type="text" placeholder="备注（可选）" class="col-span-2 w-full px-3 py-2 text-xs rounded-xl lg-control" />
             <button type="submit" class="col-span-2 sm:col-span-1 gemini-btn px-3 py-2 rounded-full text-white text-xs font-semibold cursor-pointer">+ 新增规则</button>
           </form>

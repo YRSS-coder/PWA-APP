@@ -1,7 +1,12 @@
 // 开屏兜底：无论后续初始化是否出错，4 秒后强制隐藏开屏层，防卡死
-    setTimeout(() => {
+    let splashRafId = null;
+    let splashTimerId = null;
+    let splashDismissTimerId = null;
+    let splashFallbackTimerId = setTimeout(() => {
+      splashFallbackTimerId = null;
+      stopSplashLoop();
       const ov = document.getElementById('app-splash');
-      if (ov && !ov.classList.contains('hidden')) { ov.classList.add('hidden'); ov.style.display = 'none'; }
+      if (ov && !ov.classList.contains('hidden')) { ov.classList.add('hidden'); ov.classList.remove('splash-exit'); ov.style.display = 'none'; }
     }, 4000);
 // =========================================================================
     // 1. 常量与 Asia/Shanghai 时区工具
@@ -158,9 +163,13 @@
     }
     function recordExport(note, count) {
       try { localStorage.setItem(LAST_EXPORT_KEY, new Date().toISOString()); } catch (e) {}
+      const prev = state.backups.slice();
       state.backups.unshift({ created_at: new Date().toISOString(), count: Math.max(0, Math.trunc(count || 0)), note });
       state.backups = state.backups.slice(0, 30);
-      saveState();
+      if (!tryWriteState(state)) {
+        state.backups = prev;
+        showToast('备份已导出，但历史记录写入失败（本地存储可能已满）', 'info');
+      }
     }
     function exportJsonPayload() {
       return JSON.stringify({ schemaVersion: SCHEMA_VERSION, exportedAt: new Date().toISOString(), ...state }, null, 2);
@@ -273,6 +282,7 @@
       tripFilterName: '',
       tripFilterStatus: '',
       balLedgerAccount: '',
+      calAsOfDirty: false,
       modalType: 'expense',
       privacyMode: false,
       confirmCallback: null
@@ -454,7 +464,7 @@
             const exists = next.expenses.some(e => typeof e.note === 'string' && e.note.startsWith(`[周期] ${rule.name}`) && toShanghaiParts(e.occurred_at)?.ym === currentMonth);
             if (!exists) months = [currentMonth];
           }
-        } else if (forceAll || currentDay >= Math.min(Number(rule.day_of_month) || 1, 28)) {
+        } else if (forceAll || currentDay >= Math.min(Number(rule.day_of_month) || 1, new Date(Number(now.year), Number(now.month), 0).getDate())) {
           months = [currentMonth];
         }
         months.forEach(ym => {
@@ -622,7 +632,7 @@
         else if (e.type === 'transfer') trC += c;
       });
       const periodExpense = fromCents(expC), periodIncome = fromCents(incC), periodTransfer = fromCents(trC);
-      const net = periodIncome - periodExpense;
+      const net = fromCents(incC - expC);
 
       let momText = '—';
       let momClass = 'text-slate-400';
@@ -733,7 +743,7 @@
       const canvas = document.getElementById('category-donut-chart');
       if (categoryChart) { categoryChart.destroy(); categoryChart = null; }
 
-      if (catList.length === 0) {
+      if (catList.length === 0 || typeof Chart === 'undefined') {
         emptyEl.classList.remove('hidden');
         return;
       }
@@ -1088,7 +1098,7 @@
       }).join('');
 
       const now = nowShanghaiParts();
-      if (!document.getElementById('cal-asof').value) document.getElementById('cal-asof').value = now.inputLocal;
+      if (!ui.calAsOfDirty || !document.getElementById('cal-asof').value) document.getElementById('cal-asof').value = now.inputLocal;
       if (!document.getElementById('sal-date').value) document.getElementById('sal-date').value = now.ymd;
 
       const salaries = state.expenses
@@ -1268,18 +1278,24 @@
         .filter(e => e.type === 'expense' && typeof e.trip === 'string' && e.trip.trim() !== '')
         .sort((a, b) => new Date(b.occurred_at) - new Date(a.occurred_at));
 
-      let total = 0, pending = 0, done = 0;
+      let totalC = 0, pendingC = 0, doneC = 0;
       const byTrip = new Map();
       tripExpenses.forEach(e => {
         const trip = typeof e.trip === 'string' ? e.trip.trim() : '';
         if (!trip) return;
         const c = centsOf(e.amount);
+        totalC += c;
+        if (e.reimbursed) doneC += c; else pendingC += c;
         if (!byTrip.has(trip)) byTrip.set(trip, { trip, totalC: 0, pendingC: 0, doneC: 0, count: 0 });
         const t = byTrip.get(trip);
         t.totalC += c;
         if (e.reimbursed) t.doneC += c; else t.pendingC += c;
         t.count += 1;
       });
+      document.getElementById('trip-kpi-total').textContent = formatMoney(fromCents(totalC));
+      document.getElementById('trip-kpi-pending').textContent = formatMoney(fromCents(pendingC));
+      document.getElementById('trip-kpi-done').textContent = formatMoney(fromCents(doneC));
+      const sumTbody = document.getElementById('trip-summary-tbody');
       const tripRows = Array.from(byTrip.values()).map(t => ({ trip: t.trip, total: fromCents(t.totalC), pending: fromCents(t.pendingC), done: fromCents(t.doneC), count: t.count })).sort((a, b) => b.pending - a.pending);
       if (tripRows.length === 0) {
         sumTbody.innerHTML = `<tr><td colspan="6" class="py-8 text-center text-xs text-slate-400">暂无带出差标签的支出，记一笔时填写「出差标签」即可归入此处</td></tr>`;
@@ -1552,6 +1568,7 @@
         const el = document.createElement('script');
         el.src = './vendor/xlsx.full.min.js';
         el.integrity = XLSX_SRI;
+        el.crossOrigin = 'anonymous';
         el.onload = () => resolve(typeof XLSX !== 'undefined');
         el.onerror = () => { xlsxLoadPromise = null; resolve(false); };
         document.head.appendChild(el);
@@ -1612,13 +1629,21 @@
           }
           const headers = (rows[headerIdx] || []).map(c => String(c ?? '').trim());
           const findCol = (re) => headers.findIndex(h => re.test(h));
+          const isNativeBackup = headers.includes('转入账户') && headers.includes('已报销');
+          const stripFormulaPrefix = (s) => String(s ?? '').replace(/^'([\s\uFEFF]*[=+\-@|])/, '$1');
           const colTime = findCol(/交易时间|创建时间|付款时间|^时间$/);
-          const colDir = findCol(/收\/支|收支|类型/);
+          const colDirExact = findCol(/^收\/?支$|^收支方向$/);
+          const colDir = colDirExact >= 0 ? colDirExact : findCol(/^类型$/);
+          const colStatus = findCol(/当前状态|交易状态|资金状态/);
           const colAmt = findCol(/金额/);
+          const colCat = findCol(/^分类$/);
           const colGoods = findCol(/商品|备注|说明/);
           const colCounterparty = findCol(/交易对方|商户/);
           const colPay = findCol(/支付方式|收\/付款方式|账户/);
-          const colOrder = findCol(/交易单号|交易订单号|订单号/);
+          const colTransferTo = findCol(/^转入账户$/);
+          const colTrip = findCol(/^出差$/);
+          const colReimbursed = findCol(/^已报销$/);
+          const colOrder = findCol(/交易单号|交易订单号|订单号|^交易号$/);
 
           const next = JSON.parse(JSON.stringify(state));
           const seen = new Set(next.expenses.map(importFingerprint));
@@ -1626,46 +1651,79 @@
           for (let i = headerIdx + 1; i < rows.length; i++) {
             const r = rows[i];
             if (!r || r.length < 2) continue;
-            const occurred_at = parseFlexibleTime(r[colTime]);
+            const occurred_at = parseFlexibleTime(stripFormulaPrefix(r[colTime]));
             let amount = null;
             const rawAmt = r[colAmt];
             if (typeof rawAmt === 'number') amount = safeAmount(Math.abs(rawAmt));
             else {
-              const t = String(rawAmt ?? '').replace(/[¥￥,\s]/g, '');
+              const t = stripFormulaPrefix(rawAmt).replace(/[¥￥,\s]/g, '');
               if (/^[+-]?\d+(?:\.\d+)?$/.test(t)) amount = safeAmount(Math.abs(Number(t)));
             }
             if (!occurred_at || amount === null || amount <= 0) { skipped++; continue; }
 
-            const dirText = colDir >= 0 ? String(r[colDir] || '') : '';
-            const goods = colGoods >= 0 ? String(r[colGoods] || '').trim() : '';
-            const party = colCounterparty >= 0 ? String(r[colCounterparty] || '').trim() : '';
-            const noteRaw = [party, goods].filter(Boolean).join(' - ').replace(/^\/$/, '');
-            let type = 'expense';
-            if (/退款/.test(dirText) || /退款/.test(noteRaw)) type = 'income';
-            else if (/收入|收款/.test(dirText)) type = 'income';
-            else if (/转账|不计收支|中性/.test(dirText)) type = 'transfer';
-            else if (/支出|付款/.test(dirText)) type = 'expense';
+            let rec;
+            if (isNativeBackup) {
+              const rawType = stripFormulaPrefix(colDir >= 0 ? r[colDir] : '').trim();
+              let type = 'expense';
+              if (rawType === 'income' || /收入/.test(rawType)) type = 'income';
+              else if (rawType === 'transfer' || /转账/.test(rawType)) type = 'transfer';
+              else if (rawType === 'expense' || /支出/.test(rawType)) type = 'expense';
+              else { skipped++; continue; }
+              const rawCat = stripFormulaPrefix(colCat >= 0 ? r[colCat] : '').trim();
+              const rawAcc = stripFormulaPrefix(colPay >= 0 ? r[colPay] : '').trim();
+              const rawTo = stripFormulaPrefix(colTransferTo >= 0 ? r[colTransferTo] : '').trim();
+              const rawTrip = stripFormulaPrefix(colTrip >= 0 ? r[colTrip] : '').trim();
+              const rawReimb = stripFormulaPrefix(colReimbursed >= 0 ? r[colReimbursed] : '').trim();
+              const rawNote = stripFormulaPrefix(colGoods >= 0 ? r[colGoods] : '');
+              rec = {
+                id: uid(),
+                occurred_at,
+                type,
+                category: rawCat || (type === 'income' ? '收入' : type === 'transfer' ? '转账' : '其他'),
+                amount,
+                account: rawAcc || '微信',
+                transfer_to: type === 'transfer' ? (rawTo || '待核对账户') : '',
+                trip: type === 'expense' ? rawTrip : '',
+                reimbursed: type === 'expense' && rawTrip !== '' && (rawReimb === '是' || rawReimb.toLowerCase() === 'true' || rawReimb === '1'),
+                note: rawNote,
+                raw_text: ''
+              };
+            } else {
+              const statusText = colStatus >= 0 ? String(r[colStatus] || '').trim() : '';
+              if (/交易关闭|等待付款|未付款|失败|已撤销/.test(statusText) && !/退款/.test(statusText)) { skipped++; continue; }
+              const dirText = colDir >= 0 ? String(r[colDir] || '').trim() : '';
+              const goods = colGoods >= 0 ? String(r[colGoods] || '').trim() : '';
+              const party = colCounterparty >= 0 ? String(r[colCounterparty] || '').trim() : '';
+              const noteRaw = [party, goods].filter(Boolean).join(' - ').replace(/^\/$/, '');
+              let type = 'expense';
+              let isRefund = false;
+              if (/退款/.test(dirText)) { type = 'income'; isRefund = true; }
+              else if (/支出|付款/.test(dirText)) type = 'expense';
+              else if (/收入|收款/.test(dirText)) type = 'income';
+              else if (/转账|不计收支|中性/.test(dirText)) type = 'transfer';
+              else if (/退款/.test(statusText) || /退款/.test(noteRaw)) { type = 'income'; isRefund = true; }
 
-            const account = normalizeAccount(colPay >= 0 ? r[colPay] : '', isAlipayFile);
-            const category = type === 'income' && /退款/.test(dirText + noteRaw) ? '其他' : guessCategory(noteRaw, type);
-            const orderId = colOrder >= 0 ? String(r[colOrder] || '').trim().slice(0, 80) : '';
-            const rec = {
-              id: uid(),
-              occurred_at,
-              type,
-              category,
-              amount,
-              account,
-              transfer_to: type === 'transfer' ? '待核对账户' : '',
-              trip: '',
-              reimbursed: false,
-              note: (type === 'transfer' ? '[待核对转账] ' : '') + (noteRaw || '导入账单'),
-              raw_text: orderId ? `单号:${orderId}` : ''
-            };
+              const account = normalizeAccount(colPay >= 0 ? r[colPay] : '', isAlipayFile);
+              const category = isRefund ? '其他' : guessCategory(noteRaw, type);
+              const orderId = colOrder >= 0 ? String(r[colOrder] || '').trim().slice(0, 80) : '';
+              rec = {
+                id: uid(),
+                occurred_at,
+                type,
+                category,
+                amount,
+                account,
+                transfer_to: type === 'transfer' ? '待核对账户' : '',
+                trip: '',
+                reimbursed: false,
+                note: (type === 'transfer' ? '[待核对转账] ' : '') + (noteRaw || '导入账单'),
+                raw_text: orderId ? `单号:${orderId}` : ''
+              };
+            }
             const fp = importFingerprint(rec);
             if (seen.has(fp)) { dup++; continue; }
             seen.add(fp);
-            if (type === 'transfer') pendingTransfer++;
+            if (rec.type === 'transfer' && rec.transfer_to === '待核对账户') pendingTransfer++;
             next.expenses.push(rec);
             success++;
           }
@@ -1770,13 +1828,20 @@
       const catSel = document.getElementById('m-category');
       if (!grid) return;
       const activeCat = cats.includes(selectedCat) ? selectedCat : cats[0];
+      if (!Array.from(catSel.options).some(o => o.value === activeCat)) {
+        const opt = document.createElement('option');
+        opt.value = activeCat;
+        opt.textContent = activeCat;
+        catSel.appendChild(opt);
+      }
       catSel.value = activeCat;
       grid.className = cats.length === 1 ? 'grid grid-cols-1 gap-2' : 'grid grid-cols-5 gap-2';
       grid.innerHTML = cats.map(c => {
         const meta = getCategoryMeta(c);
         const isAct = c === activeCat;
+        const safeCat = escapeHtml(c);
         return `
-          <button type="button" data-pick-cat="${c}" class="flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-2xl border transition-all active:scale-95 cursor-pointer ${
+          <button type="button" data-pick-cat="${safeCat}" class="flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-2xl border transition-all active:scale-95 cursor-pointer ${
             isAct
               ? 'bg-sky-500/15 dark:bg-sky-400/20 border-sky-400/70 dark:border-sky-400/50 text-sky-700 dark:text-sky-200 shadow-sm'
               : 'bg-white/55 dark:bg-white/[0.04] border-white/75 dark:border-white/[0.08] text-slate-600 dark:text-slate-300 hover:bg-white/85 dark:hover:bg-white/[0.09]'
@@ -1784,7 +1849,7 @@
             <span class="w-7 h-7 rounded-xl ${meta.bg} flex items-center justify-center">
               <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none">${meta.svg}</svg>
             </span>
-            <span class="text-[11px] font-medium leading-none">${c}</span>
+            <span class="text-[11px] font-medium leading-none truncate max-w-full">${safeCat}</span>
           </button>`;
       }).join('');
       grid.querySelectorAll('[data-pick-cat]').forEach(btn => {
@@ -1811,8 +1876,9 @@
         document.getElementById('m-id').value = rec.id;
         setModalType(rec.type);
         document.getElementById('m-amount').value = safeAmount(rec.amount) ?? '';
-        document.getElementById('m-category').value = rec.category;
-        renderModalCategoryGrid(rec.type === 'income' ? ['收入'] : rec.type === 'transfer' ? ['转账'] : EXPENSE_CATEGORIES, rec.category);
+        const baseCats = rec.type === 'income' ? ['收入'] : rec.type === 'transfer' ? ['转账'] : EXPENSE_CATEGORIES;
+        const catsForEdit = (rec.category && !baseCats.includes(rec.category)) ? [...baseCats, rec.category] : baseCats;
+        renderModalCategoryGrid(catsForEdit, rec.category);
         document.getElementById('m-account').value = rec.account || '微信';
         document.getElementById('m-transfer-to').value = rec.transfer_to || '';
         document.getElementById('m-time').value = toShanghaiParts(rec.occurred_at)?.inputLocal || nowShanghaiParts().inputLocal;
@@ -1837,7 +1903,8 @@
       updateReimbursedVisibility();
       modal.classList.remove('hidden');
       const amtEl = document.getElementById('m-amount');
-      amtEl.type = ui.privacyMode ? 'password' : 'number';
+      amtEl.type = ui.privacyMode ? 'text' : 'number';
+      amtEl.classList.toggle('privacy-mask', ui.privacyMode);
       setTimeout(() => amtEl.focus(), 50);
     }
 
@@ -1910,6 +1977,7 @@
     // =========================================================================
     function switchTab(tab) {
       ui.activeTab = tab;
+      if (tab === 'balances') ui.calAsOfDirty = false;
       document.querySelectorAll('.tab-panel').forEach(sec => {
         const isCurrent = sec.id === `tab-${tab}`;
         sec.classList.toggle('hidden', !isCurrent);
@@ -2065,8 +2133,9 @@
       });
       document.getElementById('confirm-ok-btn').addEventListener('click', () => {
         document.getElementById('confirm-modal').classList.add('hidden');
-        if (ui.confirmCallback) ui.confirmCallback();
+        const cb = ui.confirmCallback;
         ui.confirmCallback = null;
+        if (cb) cb();
       });
 
       document.querySelectorAll('.ov-range-btn').forEach(btn => {
@@ -2103,6 +2172,8 @@
         renderOverview();
       });
 
+      document.getElementById('cal-asof').addEventListener('input', () => { ui.calAsOfDirty = true; });
+      document.getElementById('cal-asof').addEventListener('change', () => { ui.calAsOfDirty = true; });
       document.getElementById('calibrate-balance-form').addEventListener('submit', (ev) => {
         ev.preventDefault();
         const account = document.getElementById('cal-account').value.trim();
@@ -2116,6 +2187,7 @@
         const idx = state.balances.findIndex(b => b.account === account);
         if (idx >= 0) state.balances[idx] = { account, initial_balance, as_of };
         else state.balances.push({ account, initial_balance, as_of });
+        ui.calAsOfDirty = false;
         saveState();
         renderAll();
         showToast(`已校准「${account}」基准余额`);
@@ -2273,9 +2345,11 @@
           list = list.filter(e => toShanghaiParts(e.occurred_at)?.year === tag);
         } else if (scope === 'trip') {
           tag = document.getElementById('export-trip').value;
+          if (!tag) { showToast('请先选择出差标签', 'error'); return; }
           list = list.filter(e => e.trip === tag);
         }
-        downloadTextFile(`ledger_export_${tag}.csv`, buildCsv(list), 'text/csv;charset=utf-8').then(ok => {
+        const safeTag = String(tag || 'all').replace(/[\/\\:*?"<>|\s]+/g, '_').slice(0, 60) || 'all';
+        downloadTextFile(`ledger_export_${safeTag}.csv`, buildCsv(list), 'text/csv;charset=utf-8').then(ok => {
           if (ok) { recordExport('CSV 导出', list.length); renderSettings(); showToast(`已导出 ${list.length} 条记录`); }
         });
       });
@@ -2332,20 +2406,21 @@
     // =========================================================================
     // 17. Antigravity × Obsidian Prism 开屏动画引擎（120Hz ProMotion 友好）
     // =========================================================================
-    let splashRafId = null;
-    let splashTimerId = null;
-
     function stopSplashLoop() {
       if (splashRafId) { cancelAnimationFrame(splashRafId); splashRafId = null; }
       if (splashTimerId) { clearTimeout(splashTimerId); splashTimerId = null; }
+      if (splashDismissTimerId) { clearTimeout(splashDismissTimerId); splashDismissTimerId = null; }
+      if (splashFallbackTimerId) { clearTimeout(splashFallbackTimerId); splashFallbackTimerId = null; }
     }
 
     function dismissSplash() {
       const overlay = document.getElementById('app-splash');
-      if (!overlay || overlay.classList.contains('hidden')) return;
+      if (!overlay || overlay.classList.contains('hidden') || overlay.classList.contains('splash-exit')) return;
       if (splashTimerId) { clearTimeout(splashTimerId); splashTimerId = null; }
+      if (splashFallbackTimerId) { clearTimeout(splashFallbackTimerId); splashFallbackTimerId = null; }
       overlay.classList.add('splash-exit');
-      setTimeout(() => {
+      splashDismissTimerId = setTimeout(() => {
+        splashDismissTimerId = null;
         stopSplashLoop();
         overlay.classList.add('hidden');
         overlay.style.display = 'none';
@@ -2438,56 +2513,67 @@
       splashTimerId = setTimeout(dismissSplash, reduceMotion ? 650 : durationMs);
     }
 
-    // 启动应用
-    initTheme();
-    initPrivacy();
-    loadState();
-    bindEvents();
-    document.getElementById('app-splash').addEventListener('click', dismissSplash);
-    document.getElementById('replay-splash-logo').addEventListener('click', () => playSplash(1850));
-    document.getElementById('replay-splash-btn').addEventListener('click', () => playSplash(1850));
-    executeRecurring(false, true);
-    switchTab('overview');
-    let splashPlayed = false;
-    try { splashPlayed = sessionStorage.getItem('pb_splash_played') === '1'; sessionStorage.setItem('pb_splash_played', '1'); } catch (e) {}
-    if (splashPlayed) {
-      const ov = document.getElementById('app-splash');
-      if (ov) { ov.classList.add('hidden'); ov.style.display = 'none'; }
-    } else {
-      playSplash(1720);
-    }
-    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
-    const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
-    if (!isStandalone && /iPhone|iPad/.test(navigator.userAgent)) {
-      setTimeout(() => showToast('提示：请先「添加到主屏幕」再导入数据，Safari 与主屏幕版数据不互通', 'info'), 2200);
-    }
-    window.addEventListener('storage', (ev) => {
-      if (ev.key === STORAGE_KEY && ev.newValue && ev.newValue !== lastPersistedRaw) {
-        try {
-          state = sanitizeState(JSON.parse(ev.newValue)).state;
-          lastPersistedRaw = ev.newValue;
-          renderAll();
-          showToast('检测到其他窗口的数据更新，已同步', 'info');
-        } catch (e) {}
+    // 启动应用（等 defer 脚本如 Chart.js 就绪后再初始化，顶层 4s 开屏兜底已提前启动）
+    function bootApp() {
+      initTheme();
+      initPrivacy();
+      loadState();
+      bindEvents();
+      document.getElementById('app-splash').addEventListener('click', dismissSplash);
+      document.getElementById('replay-splash-logo').addEventListener('click', () => playSplash(1850));
+      document.getElementById('replay-splash-btn').addEventListener('click', () => playSplash(1850));
+      executeRecurring(false, true);
+      switchTab('overview');
+      let splashPlayed = false;
+      try { splashPlayed = sessionStorage.getItem('pb_splash_played') === '1'; sessionStorage.setItem('pb_splash_played', '1'); } catch (e) {}
+      if (splashPlayed) {
+        stopSplashLoop();
+        const ov = document.getElementById('app-splash');
+        if (ov) { ov.classList.add('hidden'); ov.style.display = 'none'; }
+      } else {
+        playSplash(1720);
       }
-    });
-    if ('serviceWorker' in navigator) {
-      window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then(reg => {
-          const promptUpdate = (worker) => {
-            openConfirm('发现新版本，点「确定」刷新升级（账单数据不受影响）。', () => worker.postMessage('SKIP_WAITING'));
-          };
-          if (reg.waiting && navigator.serviceWorker.controller) promptUpdate(reg.waiting);
-          reg.addEventListener('updatefound', () => {
-            const worker = reg.installing;
-            if (!worker) return;
-            worker.addEventListener('statechange', () => {
-              if (worker.state === 'installed' && navigator.serviceWorker.controller) promptUpdate(worker);
-            });
-          });
-        }).catch(() => {});
-        // 新版 SW 激活后不刷新当前页（下次打开自然用新版缓存），
-        // 避免任何情况下的开屏重载循环。
-        navigator.serviceWorker.addEventListener('controllerchange', () => {});
+      if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+      const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+      if (!isStandalone && /iPhone|iPad/.test(navigator.userAgent)) {
+        setTimeout(() => showToast('提示：请先「添加到主屏幕」再导入数据，Safari 与主屏幕版数据不互通', 'info'), 2200);
+      }
+      window.addEventListener('storage', (ev) => {
+        if (ev.key === STORAGE_KEY && ev.newValue && ev.newValue !== lastPersistedRaw) {
+          try {
+            state = sanitizeState(JSON.parse(ev.newValue)).state;
+            lastPersistedRaw = ev.newValue;
+            renderAll();
+            showToast('检测到其他窗口的数据更新，已同步', 'info');
+          } catch (e) {}
+        }
       });
+      window.addEventListener('pageshow', (ev) => {
+        if (ev.persisted) dismissSplash();
+      });
+      if ('serviceWorker' in navigator) {
+        window.addEventListener('load', () => {
+          navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then(reg => {
+            const promptUpdate = (worker) => {
+              openConfirm('发现新版本，点「确定」刷新升级（账单数据不受影响）。', () => worker.postMessage('SKIP_WAITING'));
+            };
+            if (reg.waiting && navigator.serviceWorker.controller) promptUpdate(reg.waiting);
+            reg.addEventListener('updatefound', () => {
+              const worker = reg.installing;
+              if (!worker) return;
+              worker.addEventListener('statechange', () => {
+                if (worker.state === 'installed' && navigator.serviceWorker.controller) promptUpdate(worker);
+              });
+            });
+          }).catch(() => {});
+          // 新版 SW 激活后不刷新当前页（下次打开自然用新版缓存），
+          // 避免任何情况下的开屏重载循环。
+          navigator.serviceWorker.addEventListener('controllerchange', () => {});
+        });
+      }
+    }
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', bootApp, { once: true });
+    } else {
+      bootApp();
     }
