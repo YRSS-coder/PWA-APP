@@ -3505,6 +3505,50 @@
         });
       });
 
+      const icloudBtn = document.getElementById('backup-icloud-btn');
+      if (icloudBtn) {
+        let icloudBusy = false;
+        icloudBtn.addEventListener('click', async () => {
+          if (icloudBusy) return;
+          icloudBusy = true;
+          try {
+            const now = nowShanghaiParts();
+            const filename = `personal-bill-backup-${now.year}${now.month}${now.day}.json`;
+            const payload = exportJsonPayload();
+            let file = null;
+            try {
+              if (typeof File === 'function') {
+                file = new File([payload], filename, { type: 'application/json' });
+              }
+            } catch (e) {}
+            const canShareFile = !!(file && navigator.share && navigator.canShare && navigator.canShare({ files: [file] }));
+            if (canShareFile) {
+              try {
+                await navigator.share({ files: [file], title: 'Personal Bill 备份' });
+                recordExport('iCloud 备份', state.expenses.length);
+                renderSettings();
+                showToast('备份已分享，请在「存储到文件」中确认保存');
+                return;
+              } catch (err) {
+                if (err && err.name === 'AbortError') {
+                  showToast('已取消备份', 'info');
+                  return;
+                }
+                // 非用户取消错误（如系统拒绝 share），降级为下载导出
+              }
+            }
+            const ok = await downloadTextFile(filename, payload, 'application/json;charset=utf-8');
+            if (ok) {
+              recordExport('iCloud 备份（降级下载）', state.expenses.length);
+              renderSettings();
+              showToast('当前环境不支持系统分享，已下载 JSON 备份文件');
+            }
+          } finally {
+            icloudBusy = false;
+          }
+        });
+      }
+
       document.getElementById('backup-json-btn').addEventListener('click', () => {
         const now = nowShanghaiParts();
         const stamp = `${now.year}${now.month}${now.day}_${now.hour}${now.minute}`;
