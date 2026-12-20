@@ -128,12 +128,6 @@
         <select id="ov-account-filter" class="lg-control w-full sm:w-auto h-9 px-3 text-xs sm:text-sm rounded-full truncate">
           <option value="">全部账户</option>
         </select>
-
-        <div class="col-span-2 sm:col-span-1 sm:ml-auto flex items-center">
-          <button id="load-demo-btn" type="button" class="hidden lg-btn-sky w-full sm:w-auto h-9 inline-flex items-center justify-center gap-1.5 text-xs font-semibold px-4 rounded-full whitespace-nowrap cursor-pointer">
-            ✨ 加载体验示例数据
-          </button>
-        </div>
       </div>
 
       <!-- 每日可用额度提示条（深海蓝青渐变） -->
@@ -667,7 +661,7 @@
               <input id="restore-json-input" type="file" accept=".json" class="hidden" />
               恢复 JSON 备份
             </label>
-            <button id="settings-demo-btn" type="button" class="lg-btn-sky py-2 px-3.5 rounded-full text-xs font-semibold whitespace-nowrap cursor-pointer">加载示例</button>
+            <button id="clear-all-data-btn" type="button" class="lg-btn-danger py-2 px-3.5 rounded-full text-xs font-semibold whitespace-nowrap cursor-pointer">清空全部数据</button>
           </div>
           <button id="replay-splash-btn" type="button" class="lg-btn w-full py-2.5 px-3 rounded-full text-sky-700 dark:text-sky-300 text-xs font-semibold cursor-pointer">✨ 重播开屏动画（Antigravity × Prism）</button>
           <div id="backup-history-list" class="text-[11px] text-slate-400 space-y-1 max-h-24 overflow-y-auto pt-1"></div>

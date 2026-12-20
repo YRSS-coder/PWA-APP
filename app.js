@@ -613,7 +613,6 @@
       document.getElementById('ov-month-picker').classList.toggle('hidden', ui.ovRange !== 'month');
       document.getElementById('ov-year-picker').classList.toggle('hidden', ui.ovRange !== 'year');
       document.getElementById('ov-month-picker').value = ui.ovMonth;
-      document.getElementById('load-demo-btn').classList.toggle('hidden', state.expenses.length > 0);
 
       const now = nowShanghaiParts();
       const filtered = state.expenses
@@ -1457,8 +1456,6 @@
       bh.innerHTML = state.backups.length === 0
         ? `<p>暂无导出记录</p>`
         : state.backups.map(b => `<p>• ${escapeHtml(toShanghaiParts(b.created_at)?.display || '')} · ${Math.max(0, Math.trunc(Number(b.count) || 0))} 条 (${escapeHtml(b.note || '导出')})</p>`).join('');
-      const demoBtn = document.getElementById('settings-demo-btn');
-      if (demoBtn) demoBtn.classList.toggle('hidden', state.expenses.length > 0 || state.budgets.length > 0 || state.balances.length > 0 || state.recurring.length > 0);
       const statusEl = document.getElementById('export-status-text');
       if (statusEl) {
         const usage = storageUsage();
@@ -1928,49 +1925,8 @@
     }
 
     // =========================================================================
-    // 14. 加载体验示例数据（仅在用户主动点击时）
+    // 14. （已移除演示数据功能，保留章节编号与下方保持一致）
     // =========================================================================
-    function loadDemoData() {
-      const existing = state.expenses.length + state.budgets.length + state.balances.length + state.recurring.length;
-      if (existing > 0) {
-        openConfirm(`加载示例将清空现有 ${state.expenses.length} 条流水及全部预算/余额/周期规则，且无法撤销。确定继续吗？建议先导出 JSON 备份。`, () => doLoadDemoData());
-        return;
-      }
-      doLoadDemoData();
-    }
-    function doLoadDemoData() {
-      const now = nowShanghaiParts();
-      const next = { expenses: [], budgets: [], recurring: [], balances: [], backups: state.backups };
-      const ym = now.ym;
-      const day = Math.min(Number(now.day), 20);
-      const d = (offset) => `${ym}-${String(Math.max(1, day - offset)).padStart(2, '0')}`;
-
-      next.expenses = [
-        { id: uid(), occurred_at: `${d(0)}T12:15:00+08:00`, type: 'expense', category: '餐饮', amount: 36.5, account: '微信', transfer_to: '', trip: '', reimbursed: false, note: '工作日午餐', raw_text: '' },
-        { id: uid(), occurred_at: `${d(0)}T08:40:00+08:00`, type: 'expense', category: '交通', amount: 6, account: '支付宝', transfer_to: '', trip: '', reimbursed: false, note: '地铁通勤', raw_text: '' },
-        { id: uid(), occurred_at: `${d(1)}T19:30:00+08:00`, type: 'expense', category: '日用', amount: 128, account: '支付宝', transfer_to: '', trip: '', reimbursed: false, note: '超市采购日用品', raw_text: '' },
-        { id: uid(), occurred_at: `${d(2)}T15:00:00+08:00`, type: 'expense', category: '住宿', amount: 520, account: '银行卡', transfer_to: '', trip: '上海出差', reimbursed: false, note: '全季酒店 1 晚', raw_text: '' },
-        { id: uid(), occurred_at: `${d(2)}T09:10:00+08:00`, type: 'expense', category: '交通', amount: 309, account: '支付宝', transfer_to: '', trip: '上海出差', reimbursed: true, note: '高铁二等座', raw_text: '' },
-        { id: uid(), occurred_at: `${d(3)}T10:00:00+08:00`, type: 'income', category: '收入', amount: 16500, account: '银行卡', transfer_to: '', trip: '', reimbursed: false, note: '本月工资', raw_text: '' },
-        { id: uid(), occurred_at: `${d(3)}T10:30:00+08:00`, type: 'transfer', category: '转账', amount: 2000, account: '银行卡', transfer_to: '微信', trip: '', reimbursed: false, note: '转入零钱备用', raw_text: '' },
-        { id: uid(), occurred_at: `${d(4)}T20:10:00+08:00`, type: 'expense', category: '娱乐', amount: 88, account: '微信', transfer_to: '', trip: '', reimbursed: false, note: '周末电影票', raw_text: '' }
-      ];
-      next.budgets = [
-        { category: '__TOTAL__', monthly_limit: 5000 },
-        { category: '餐饮', monthly_limit: 1500 },
-        { category: '交通', monthly_limit: 600 }
-      ];
-      next.balances = [
-        { account: '银行卡', initial_balance: 25000, as_of: `${ym}-01T00:00:00+08:00` },
-        { account: '微信', initial_balance: 1200, as_of: `${ym}-01T00:00:00+08:00` }
-      ];
-      next.recurring = [
-        { id: uid(), name: '房租', type: 'expense', category: '居住', amount: 3200, account: '银行卡', day_of_month: 5, note: '月付房租', enabled: true, last_executed_month: ym }
-      ];
-      if (!commitState(next)) { showToast('示例数据保存失败，原数据未动', 'error'); return; }
-      renderAll();
-      showToast('已加载体验示例数据');
-    }
 
     // =========================================================================
     // 15. 页签切换与全局渲染
@@ -2146,7 +2102,6 @@
       document.getElementById('ov-trip-filter').addEventListener('change', (e) => { ui.ovTrip = e.target.value; renderOverview(); });
       document.getElementById('ov-account-filter').addEventListener('change', (e) => { ui.ovAccount = e.target.value; renderOverview(); });
       document.getElementById('goto-budget-btn').addEventListener('click', () => switchTab('settings'));
-      document.getElementById('load-demo-btn').addEventListener('click', loadDemoData);
 
       document.getElementById('df-type').addEventListener('change', (e) => { ui.dfType = e.target.value; renderOverview(); });
       document.getElementById('df-category').addEventListener('change', (e) => { ui.dfCategory = e.target.value; renderOverview(); });
@@ -2400,7 +2355,27 @@
         reader.readAsText(file);
       });
 
-      document.getElementById('settings-demo-btn').addEventListener('click', loadDemoData);
+      document.getElementById('clear-all-data-btn').addEventListener('click', () => {
+        const expN = state.expenses.length;
+        const budN = state.budgets.length;
+        const balN = state.balances.length;
+        const recN = state.recurring.length;
+        const bakN = state.backups.length;
+        if (expN + budN + balN + recN + bakN === 0) {
+          showToast('当前已是空账本，无需清空', 'info');
+          return;
+        }
+        openConfirm(`确定清空全部数据吗？将永久删除 ${expN} 条流水、${budN} 项预算、${balN} 个余额校准、${recN} 条周期规则、${bakN} 条导出记录，且无法撤销！强烈建议先点「JSON 完整导出」备份。`, () => {
+          const empty = { expenses: [], budgets: [], recurring: [], balances: [], backups: [] };
+          if (!commitState(empty)) {
+            showToast('清空保存失败，原数据未动', 'error');
+            return;
+          }
+          ui.calAsOfDirty = false;
+          renderAll();
+          showToast('已清空全部本地数据');
+        });
+      });
     }
 
     // =========================================================================
