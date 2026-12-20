@@ -283,6 +283,7 @@
       tripFilterStatus: '',
       balLedgerAccount: '',
       calAsOfDirty: false,
+      drawer: null,
       modalType: 'expense',
       privacyMode: false,
       confirmCallback: null
@@ -781,7 +782,7 @@
           onClick: (_, elements) => {
             if (elements.length > 0) {
               const cat = catList[elements[0].index].category;
-              jumpToDetailFilter({ category: cat, type: 'expense' });
+              openDrawer('records', { type: 'expense', category: cat }, canvas);
             }
           }
         }
@@ -814,7 +815,7 @@
       }).join('');
 
       el.querySelectorAll('[data-rank-cat]').forEach(btn => {
-        btn.addEventListener('click', () => jumpToDetailFilter({ category: btn.dataset.rankCat, type: 'expense' }));
+        btn.addEventListener('click', () => openDrawer('records', { type: 'expense', category: btn.dataset.rankCat }, btn));
       });
     }
 
@@ -1080,11 +1081,11 @@
       grid.innerHTML = list.map(b => {
         const accent = getAccountAccent(b.account);
         return `
-        <div class="apple-card relative overflow-hidden rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] shadow-apple hover:shadow-apple-hover hover:-translate-y-0.5 transition-all p-5 space-y-3">
+        <div data-drawer-account="${escapeHtml(b.account)}" role="button" tabindex="0" class="drawer-trigger apple-card relative overflow-hidden rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] shadow-apple hover:shadow-apple-hover p-5 space-y-3">
           <div class="absolute inset-x-0 top-0 h-1 bg-gradient-to-r ${accent.bar}"></div>
-          <div class="flex items-center justify-between">
-            <span class="text-sm font-semibold">${escapeHtml(b.account)}</span>
-            <span class="text-[11px] font-medium px-2.5 py-0.5 rounded-full ${b.as_of ? accent.badge : 'bg-slate-100 dark:bg-white/[0.06] text-slate-400'}">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-sm font-semibold truncate inline-flex items-center gap-1">${escapeHtml(b.account)}<span class="drawer-chevron text-xs text-slate-400">›</span></span>
+            <span class="text-[11px] font-medium px-2.5 py-0.5 rounded-full shrink-0 ${b.as_of ? accent.badge : 'bg-slate-100 dark:bg-white/[0.06] text-slate-400'}">
               ${b.as_of ? '已校准' : '从 0 起算'}
             </span>
           </div>
@@ -1975,12 +1976,377 @@
 
     function renderAll() {
       renderCurrentTab();
+      refreshDrawer();
+    }
+
+    // =========================================================================
+    // 15.5 全局单实例抽屉（第一期：资产 / 流水快览 / 分类 / 账户）
+    // =========================================================================
+    let drawerTriggerEl = null;
+    let drawerHistoryPushed = false;
+    let drawerCloseTimer = null;
+
+    function getDrawerPeriodLabel() {
+      if (ui.ovRange === 'month') return ui.ovMonth;
+      if (ui.ovRange === 'year') return `${ui.ovYear} 年`;
+      return '全部时间';
+    }
+
+    function renderDrawerRecordRow(e) {
+      const p = toShanghaiParts(e.occurred_at);
+      const timeText = p ? p.display : '';
+      const meta = getCategoryMeta(e.category);
+      const amtClass = e.type === 'expense' ? 'text-rose-600 dark:text-rose-400' : e.type === 'income' ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500';
+      const prefix = e.type === 'expense' ? '-' : e.type === 'income' ? '+' : '⇄';
+      const accText = e.type === 'transfer' ? `${escapeHtml(e.account)} → ${escapeHtml(e.transfer_to || '')}` : escapeHtml(e.account);
+      return `
+        <div data-dr-edit-id="${escapeHtml(e.id)}" class="flex items-center justify-between gap-3 px-3.5 py-2.5 hover:bg-white/60 dark:hover:bg-white/[0.06] active:scale-[0.99] transition cursor-pointer">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span class="w-8 h-8 rounded-xl ${meta.bg} flex items-center justify-center shrink-0">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none">${meta.svg}</svg>
+            </span>
+            <div class="min-w-0">
+              <p class="text-xs sm:text-sm font-semibold text-slate-900 dark:text-white truncate">${escapeHtml(e.note || e.category)}</p>
+              <p class="text-[11px] text-slate-400 mt-0.5 truncate">${escapeHtml(e.category)} · ${accText} · ${timeText}</p>
+            </div>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <span class="text-xs sm:text-sm font-bold tabular-nums ${amtClass}">${ui.privacyMode ? '¥****' : `${prefix}${formatMoney(e.amount)}`}</span>
+            <button type="button" data-dr-del-id="${escapeHtml(e.id)}" aria-label="删除" class="w-7 h-7 rounded-full text-slate-300 hover:text-rose-500 hover:bg-rose-500/10 flex items-center justify-center transition cursor-pointer">✕</button>
+          </div>
+        </div>`;
+    }
+
+    function renderDrawerContent() {
+      const d = ui.drawer;
+      if (!d) return;
+      const titleEl = document.getElementById('detail-drawer-title');
+      const subEl = document.getElementById('detail-drawer-subtitle');
+      const bodyEl = document.getElementById('detail-drawer-body');
+      const footEl = document.getElementById('detail-drawer-footer');
+      if (!titleEl || !bodyEl || !footEl) return;
+
+      if (d.kind === 'assets') {
+        const list = computeAccountBalances();
+        const totalCents = list.reduce((s, b) => s + signedCentsOf(b.current), 0);
+        titleEl.textContent = '总资产余额';
+        subEl.textContent = `共 ${list.length} 个账户 · 实时汇总`;
+        const rowsHtml = list.map(b => {
+          const accent = getAccountAccent(b.account);
+          return `
+            <button type="button" data-dr-account="${escapeHtml(b.account)}" class="w-full text-left flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-white/55 dark:bg-white/[0.04] hover:bg-white/85 dark:hover:bg-white/[0.08] border border-white/75 dark:border-white/[0.08] transition active:scale-[0.99] cursor-pointer">
+              <div class="min-w-0">
+                <div class="flex items-center gap-2">
+                  <span class="text-sm font-semibold text-slate-900 dark:text-white truncate">${escapeHtml(b.account)}</span>
+                  <span class="text-[10px] font-medium px-2 py-0.5 rounded-full shrink-0 ${b.as_of ? accent.badge : 'bg-slate-100 dark:bg-white/[0.06] text-slate-400'}">${b.as_of ? '已校准' : '从 0 起算'}</span>
+                </div>
+                <p class="text-[11px] text-slate-400 mt-0.5 truncate">基准后变动 ${b.delta >= 0 ? '+' : '-'}${formatMoney(Math.abs(b.delta))}</p>
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <span class="text-sm font-bold tabular-nums ${b.current >= 0 ? 'text-slate-900 dark:text-white' : 'text-rose-600 dark:text-rose-400'}">${formatMoney(b.current)}</span>
+                <span class="text-slate-400 text-xs">›</span>
+              </div>
+            </button>`;
+        }).join('');
+        bodyEl.innerHTML = `
+          <div class="rounded-2xl bg-sky-500/[0.08] border border-sky-400/25 px-4 py-3 flex items-center justify-between gap-2">
+            <span class="text-xs font-medium text-sky-700 dark:text-sky-300">全部账户净资产</span>
+            <span class="text-lg font-bold tabular-nums gemini-text-grad">${formatMoney(fromCents(totalCents))}</span>
+          </div>
+          <div class="space-y-2">${rowsHtml || '<p class="text-xs text-slate-400 py-8 text-center">暂无账户</p>'}</div>`;
+        footEl.innerHTML = `<button type="button" data-dr-action="goto-balances" class="gemini-btn w-full py-2.5 rounded-full text-white text-xs font-semibold cursor-pointer">前往账户余额页 →</button>`;
+        return;
+      }
+
+      if (d.kind === 'records') {
+        const type = d.payload.type || '';
+        const category = d.payload.category || '';
+        const typeLabel = type === 'expense' ? '支出' : type === 'income' ? '收入' : type === 'transfer' ? '转账' : '流水';
+        const periodLabel = getDrawerPeriodLabel();
+        const topFiltered = state.expenses
+          .filter(e => matchTopFilter(e, ui.ovRange, ui.ovMonth, ui.ovYear))
+          .sort((a, b) => new Date(b.occurred_at) - new Date(a.occurred_at));
+        const rows = topFiltered.filter(e => {
+          if (type && e.type !== type) return false;
+          if (category && e.category !== category) return false;
+          return true;
+        });
+        const totalC = rows.reduce((s, e) => s + centsOf(e.amount), 0);
+        const totalAllTypeC = category
+          ? topFiltered.filter(e => (!type || e.type === type)).reduce((s, e) => s + centsOf(e.amount), 0)
+          : 0;
+        const shareText = category && totalAllTypeC > 0
+          ? (ui.privacyMode ? '占比 ***' : `占本期${typeLabel} ${((totalC / totalAllTypeC) * 100).toFixed(1)}%`)
+          : '';
+        titleEl.textContent = category ? `${category} · ${typeLabel}明细` : `本期${typeLabel}`;
+        subEl.textContent = `${periodLabel}${ui.ovAccount ? ` · ${ui.ovAccount}` : ''}${ui.ovTrip ? ` · ${ui.ovTrip}` : ''} · 共 ${rows.length} 笔`;
+
+        const visible = rows.slice(0, d.limit);
+        const listHtml = visible.length === 0
+          ? `<p class="text-xs text-slate-400 py-10 text-center">当前筛选下暂无${typeLabel}记录</p>`
+          : `<div class="rounded-2xl bg-white/55 dark:bg-white/[0.04] border border-white/75 dark:border-white/[0.08] divide-y divide-black/[0.04] dark:divide-white/[0.06] overflow-hidden">${visible.map(renderDrawerRecordRow).join('')}</div>`;
+        const moreHtml = rows.length > d.limit
+          ? `<button type="button" data-dr-action="load-more" class="lg-btn w-full py-2 rounded-full text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">加载更多（剩余 ${rows.length - d.limit} 条）</button>`
+          : '';
+        const amtColor = type === 'expense' ? 'text-rose-600 dark:text-rose-400' : type === 'income' ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-600 dark:text-slate-300';
+        bodyEl.innerHTML = `
+          <div class="rounded-2xl bg-white/60 dark:bg-white/[0.05] border border-white/80 dark:border-white/[0.1] px-4 py-3 flex items-center justify-between gap-2">
+            <div class="min-w-0">
+              <p class="text-[11px] text-slate-400">${category ? `${escapeHtml(category)}合计` : `本期${typeLabel}合计`}</p>
+              <p class="text-xl font-bold tabular-nums ${amtColor} mt-0.5">${formatMoney(fromCents(totalC))}</p>
+            </div>
+            <div class="text-right text-[11px] text-slate-400 shrink-0">
+              <p class="font-semibold text-slate-600 dark:text-slate-200 tabular-nums">${rows.length} 笔</p>
+              ${shareText ? `<p class="mt-0.5">${shareText}</p>` : ''}
+            </div>
+          </div>
+          ${listHtml}
+          ${moreHtml}`;
+        footEl.innerHTML = `<button type="button" data-dr-action="goto-detail" class="${category ? 'lg-btn text-slate-700 dark:text-slate-200' : 'gemini-btn text-white'} w-full py-2.5 rounded-full text-xs font-semibold cursor-pointer">${category ? '筛选主表并定位明细' : '在流水明细中查看全部 →'}</button>`;
+        return;
+      }
+
+      if (d.kind === 'account') {
+        const acc = d.payload.account || '';
+        const info = computeAccountBalances().find(b => b.account === acc) || { account: acc, initial_balance: 0, as_of: null, delta: 0, current: 0 };
+        const ledger = [];
+        const sorted = [...state.expenses].sort((a, b) => new Date(b.occurred_at) - new Date(a.occurred_at));
+        for (let i = 0; i < sorted.length && ledger.length < 30; i++) {
+          const e = sorted[i];
+          if (e.type === 'transfer') {
+            if (e.account === acc || e.transfer_to === acc) ledger.push(e);
+          } else if (e.account === acc) {
+            ledger.push(e);
+          }
+        }
+        titleEl.textContent = acc;
+        subEl.textContent = info.as_of ? `基准时点 ${toShanghaiParts(info.as_of)?.display || ''} · 近 ${ledger.length} 条变动` : `从 0 起算 · 近 ${ledger.length} 条变动`;
+        const listHtml = ledger.length === 0
+          ? `<p class="text-xs text-slate-400 py-10 text-center">该账户暂无流水变动</p>`
+          : `<div class="rounded-2xl bg-white/55 dark:bg-white/[0.04] border border-white/75 dark:border-white/[0.08] divide-y divide-black/[0.04] dark:divide-white/[0.06] overflow-hidden">${ledger.map(renderDrawerRecordRow).join('')}</div>`;
+        bodyEl.innerHTML = `
+          <div class="rounded-2xl bg-white/60 dark:bg-white/[0.05] border border-white/80 dark:border-white/[0.1] p-4 space-y-3">
+            <div class="flex items-baseline justify-between gap-2">
+              <span class="text-xs text-slate-500">当前余额</span>
+              <span class="text-xl font-bold tabular-nums ${info.current >= 0 ? 'text-slate-900 dark:text-white' : 'text-rose-600 dark:text-rose-400'}">${formatMoney(info.current)}</span>
+            </div>
+            <div class="grid grid-cols-2 gap-2 pt-2 border-t border-black/[0.05] dark:border-white/[0.08] text-xs">
+              <div>
+                <p class="text-[11px] text-slate-400">基准余额</p>
+                <p class="font-semibold tabular-nums mt-0.5">${formatMoney(info.initial_balance)}</p>
+              </div>
+              <div class="text-right">
+                <p class="text-[11px] text-slate-400">基准后变动</p>
+                <p class="font-semibold tabular-nums mt-0.5 ${info.delta >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}">${info.delta >= 0 ? '+' : '-'}${formatMoney(Math.abs(info.delta))}</p>
+              </div>
+            </div>
+          </div>
+          ${listHtml}`;
+        footEl.innerHTML = `<button type="button" data-dr-action="calibrate-account" class="gemini-btn w-full py-2.5 rounded-full text-white text-xs font-semibold cursor-pointer">校准此账户余额</button>`;
+      }
+    }
+
+    function refreshDrawer() {
+      if (!ui.drawer) return;
+      renderDrawerContent();
+    }
+
+    function openDrawer(kind, payload = {}, triggerEl = null) {
+      const mask = document.getElementById('detail-drawer-mask');
+      const panel = document.getElementById('detail-drawer');
+      if (!mask || !panel) return;
+      if (!ui.drawer) drawerTriggerEl = triggerEl || document.activeElement;
+      if (drawerCloseTimer) { clearTimeout(drawerCloseTimer); drawerCloseTimer = null; }
+      ui.drawer = { kind, payload, limit: 50 };
+      renderDrawerContent();
+      panel.style.transform = '';
+      mask.classList.remove('hidden');
+      panel.classList.remove('hidden');
+      void panel.offsetWidth;
+      mask.classList.add('is-open');
+      panel.classList.add('is-open');
+      document.body.classList.add('drawer-open');
+      const bodyEl = document.getElementById('detail-drawer-body');
+      if (bodyEl) bodyEl.scrollTop = 0;
+      if (!drawerHistoryPushed && window.history && window.history.pushState) {
+        window.history.pushState({ pbDrawer: true }, '');
+        drawerHistoryPushed = true;
+      }
+      const closeBtn = document.getElementById('detail-drawer-close');
+      if (closeBtn) closeBtn.focus({ preventScroll: true });
+    }
+
+    function closeDrawer(fromPopState = false) {
+      if (!ui.drawer) return;
+      const mask = document.getElementById('detail-drawer-mask');
+      const panel = document.getElementById('detail-drawer');
+      ui.drawer = null;
+      if (mask) mask.classList.remove('is-open');
+      if (panel) {
+        panel.classList.remove('is-open', 'is-dragging');
+        panel.style.transform = '';
+      }
+      document.body.classList.remove('drawer-open');
+      if (drawerCloseTimer) clearTimeout(drawerCloseTimer);
+      drawerCloseTimer = setTimeout(() => {
+        drawerCloseTimer = null;
+        if (!ui.drawer) {
+          if (mask) mask.classList.add('hidden');
+          if (panel) panel.classList.add('hidden');
+        }
+      }, 200);
+      if (drawerTriggerEl && document.contains(drawerTriggerEl) && typeof drawerTriggerEl.focus === 'function') {
+        drawerTriggerEl.focus({ preventScroll: true });
+      }
+      drawerTriggerEl = null;
+      if (fromPopState) {
+        drawerHistoryPushed = false;
+      } else if (drawerHistoryPushed && window.history && window.history.state && window.history.state.pbDrawer) {
+        drawerHistoryPushed = false;
+        window.history.back();
+      } else {
+        drawerHistoryPushed = false;
+      }
+    }
+
+    function bindDrawerEvents() {
+      const mask = document.getElementById('detail-drawer-mask');
+      const panel = document.getElementById('detail-drawer');
+      const handle = document.getElementById('detail-drawer-handle');
+      const bodyEl = document.getElementById('detail-drawer-body');
+      const footEl = document.getElementById('detail-drawer-footer');
+      const closeBtn = document.getElementById('detail-drawer-close');
+      if (!mask || !panel || !bodyEl || !footEl) return;
+
+      mask.addEventListener('click', () => closeDrawer(false));
+      if (closeBtn) closeBtn.addEventListener('click', () => closeDrawer(false));
+
+      window.addEventListener('popstate', () => {
+        if (ui.drawer) closeDrawer(true);
+      });
+
+      // 首页静态卡片点击/键盘委托
+      const handleTrigger = (el) => {
+        const key = el.dataset.drawer;
+        if (key === 'assets') openDrawer('assets', {}, el);
+        else if (key === 'records-expense') openDrawer('records', { type: 'expense' }, el);
+        else if (key === 'records-income') openDrawer('records', { type: 'income' }, el);
+        else if (key === 'records-transfer') openDrawer('records', { type: 'transfer' }, el);
+      };
+      document.querySelectorAll('[data-drawer]').forEach(el => {
+        el.addEventListener('click', () => handleTrigger(el));
+        el.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); handleTrigger(el); }
+        });
+      });
+
+      // 账户余额卡片事件委托
+      const balGrid = document.getElementById('balance-cards-grid');
+      if (balGrid) {
+        balGrid.addEventListener('click', (ev) => {
+          const card = ev.target.closest('[data-drawer-account]');
+          if (card) openDrawer('account', { account: card.dataset.drawerAccount }, card);
+        });
+        balGrid.addEventListener('keydown', (ev) => {
+          if (ev.key !== 'Enter' && ev.key !== ' ') return;
+          const card = ev.target.closest('[data-drawer-account]');
+          if (card) { ev.preventDefault(); openDrawer('account', { account: card.dataset.drawerAccount }, card); }
+        });
+      }
+
+      // 抽屉内容区事件委托
+      bodyEl.addEventListener('click', (ev) => {
+        const delBtn = ev.target.closest('[data-dr-del-id]');
+        if (delBtn) {
+          ev.stopPropagation();
+          deleteExpenseWithConfirm(delBtn.dataset.drDelId);
+          return;
+        }
+        const editRow = ev.target.closest('[data-dr-edit-id]');
+        if (editRow) {
+          openExpenseModal(editRow.dataset.drEditId);
+          return;
+        }
+        const accBtn = ev.target.closest('[data-dr-account]');
+        if (accBtn) {
+          openDrawer('account', { account: accBtn.dataset.drAccount }, accBtn);
+          return;
+        }
+        const actBtn = ev.target.closest('[data-dr-action="load-more"]');
+        if (actBtn && ui.drawer) {
+          ui.drawer.limit += 50;
+          renderDrawerContent();
+        }
+      });
+
+      // 抽屉底部主操作按钮事件委托
+      footEl.addEventListener('click', (ev) => {
+        const actBtn = ev.target.closest('[data-dr-action]');
+        if (!actBtn || !ui.drawer) return;
+        const act = actBtn.dataset.drAction;
+        const payload = ui.drawer.payload || {};
+        if (act === 'goto-balances') {
+          closeDrawer(false);
+          switchTab('balances');
+        } else if (act === 'goto-detail') {
+          closeDrawer(false);
+          jumpToDetailFilter({ type: payload.type || '', category: payload.category || '' });
+        } else if (act === 'calibrate-account') {
+          const acc = payload.account || '';
+          closeDrawer(false);
+          if (ui.activeTab !== 'balances') switchTab('balances');
+          const calAcc = document.getElementById('cal-account');
+          const calAmt = document.getElementById('cal-amount');
+          if (calAcc) calAcc.value = acc;
+          setTimeout(() => { if (calAmt) { calAmt.scrollIntoView({ behavior: 'smooth', block: 'center' }); calAmt.focus(); } }, 120);
+        }
+      });
+
+      // 移动端顶部抓手/标题区下滑关闭（不影响列表内滚动）
+      if (handle) {
+        let startY = 0;
+        let startTime = 0;
+        let dragging = false;
+        let lastDy = 0;
+        handle.addEventListener('touchstart', (ev) => {
+          if (!ui.drawer || window.innerWidth >= 640) return;
+          if (ev.target.closest('button')) return;
+          startY = ev.touches[0].clientY;
+          startTime = Date.now();
+          lastDy = 0;
+          dragging = true;
+          panel.classList.add('is-dragging');
+        }, { passive: true });
+        handle.addEventListener('touchmove', (ev) => {
+          if (!dragging || !ui.drawer) return;
+          const dy = ev.touches[0].clientY - startY;
+          if (dy <= 0) { lastDy = 0; panel.style.transform = 'translate3d(0,0,0)'; return; }
+          lastDy = dy;
+          panel.style.transform = `translate3d(0,${dy}px,0)`;
+        }, { passive: true });
+        const endDrag = () => {
+          if (!dragging) return;
+          dragging = false;
+          panel.classList.remove('is-dragging');
+          const dt = Math.max(1, Date.now() - startTime);
+          const velocity = lastDy / dt;
+          if (lastDy > 80 || (lastDy > 35 && velocity > 0.45)) {
+            closeDrawer(false);
+          } else {
+            panel.style.transform = '';
+          }
+          lastDy = 0;
+        };
+        handle.addEventListener('touchend', endDrag, { passive: true });
+        handle.addEventListener('touchcancel', endDrag, { passive: true });
+      }
     }
 
     // =========================================================================
     // 16. 事件绑定与初始化
     // =========================================================================
     function bindEvents() {
+      bindDrawerEvents();
       document.querySelectorAll('[data-tab]').forEach(btn => {
         btn.addEventListener('click', () => switchTab(btn.dataset.tab));
       });
@@ -2018,6 +2384,8 @@
           ui.confirmCallback = null;
         } else if (expenseEl && !expenseEl.classList.contains('hidden')) {
           closeExpenseModal();
+        } else if (ui.drawer) {
+          closeDrawer(false);
         } else if (splashEl && !splashEl.classList.contains('hidden')) {
           dismissSplash();
         }

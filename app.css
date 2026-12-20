@@ -7,3 +7,19 @@
 .splash-overlay.hidden{display:none}
 /* 隐私模式金额输入框遮罩（避免切换 type=password 触发 iOS 密码填充条） */
 .privacy-mask{-webkit-text-security:disc;text-security:disc}
+/* ==================== 抽屉式详情面板（第一期） ==================== */
+body.drawer-open{overflow:hidden}
+.drawer-mask{position:fixed;inset:0;z-index:40;background:rgba(2,6,23,.45);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);opacity:0;pointer-events:none;transition:opacity 200ms cubic-bezier(.4,0,1,1);will-change:opacity}
+.drawer-mask.is-open{opacity:1;pointer-events:auto;transition:opacity 280ms cubic-bezier(.22,1,.36,1)}
+.drawer-mask.hidden,.drawer-panel.hidden{display:none}
+.drawer-panel{position:fixed;z-index:45;left:0;right:0;bottom:0;display:flex;flex-direction:column;max-height:86vh;max-height:86dvh;border-radius:30px 30px 0 0;overflow:hidden;opacity:0;pointer-events:none;transform:translate3d(0,100%,0);transition:transform 200ms cubic-bezier(.4,0,1,1),opacity 200ms cubic-bezier(.4,0,1,1);will-change:transform,opacity}
+.drawer-panel.is-open{opacity:1;pointer-events:auto;transform:translate3d(0,0,0);transition:transform 280ms cubic-bezier(.22,1,.36,1),opacity 280ms cubic-bezier(.22,1,.36,1)}
+.drawer-panel.is-dragging{transition:none!important}
+.drawer-handle-area{touch-action:pan-y}
+.drawer-footer{padding-bottom:calc(1rem + env(safe-area-inset-bottom,0px))}
+@media (min-width:640px){.drawer-panel{top:0;right:0;bottom:0;left:auto;width:100%;max-width:440px;max-height:100vh;max-height:100dvh;border-radius:28px 0 0 28px;transform:translate3d(100%,0,0)}.drawer-panel.is-open{transform:translate3d(0,0,0)}.drawer-header{padding-top:calc(1rem + env(safe-area-inset-top,0px))}}
+.drawer-trigger{cursor:pointer;transition:transform 180ms cubic-bezier(.22,1,.36,1),box-shadow 180ms ease,border-color 180ms ease}
+@media (hover:hover) and (pointer:fine){.drawer-trigger:hover{transform:translateY(-2px)}.drawer-trigger:hover .drawer-chevron{transform:translateX(2px);opacity:1}}
+.drawer-trigger:active{transform:scale(.985)}
+.drawer-chevron{opacity:.65;transition:transform 180ms cubic-bezier(.22,1,.36,1),opacity 180ms ease}
+@media (prefers-reduced-motion:reduce){.drawer-mask,.drawer-mask.is-open,.drawer-panel,.drawer-panel.is-open{transition:opacity 120ms ease!important;transform:none!important}.drawer-trigger,.drawer-chevron{transition:none!important}}
