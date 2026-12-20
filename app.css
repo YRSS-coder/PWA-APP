@@ -85,3 +85,8 @@ header.sticky,#mobile-nav{transform:translateZ(0)}
   .liquid-prism-card{backdrop-filter:none;-webkit-backdrop-filter:none;background:linear-gradient(135deg,rgba(255,255,255,.92),rgba(224,242,254,.78) 54%,rgba(207,250,254,.74))}
   .dark .liquid-prism-card{background:linear-gradient(135deg,rgba(28,56,98,.78),rgba(18,42,68,.74) 54%,rgba(17,68,78,.7))}
 }
+/* ==================== v19：浅绿色液态玻璃按钮（恢复 JSON 备份） ==================== */
+.lg-btn-green{background:linear-gradient(145deg,rgba(16,185,129,.16),rgba(52,211,153,.11));border:1px solid rgba(16,185,129,.32);color:#047857;box-shadow:inset 0 1px 1px hsla(0,0%,100%,.78);transition:transform .16s cubic-bezier(.22,1,.36,1),background .2s ease}
+.lg-btn-green:hover{background:linear-gradient(145deg,rgba(16,185,129,.24),rgba(52,211,153,.17))}
+.lg-btn-green:active{transform:scale(.96)}
+.dark .lg-btn-green{background:linear-gradient(145deg,rgba(16,185,129,.24),rgba(5,150,105,.16));border-color:rgba(52,211,153,.36);color:#6ee7b7;box-shadow:inset 0 1px 1px hsla(0,0%,100%,.14)}

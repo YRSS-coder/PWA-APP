@@ -3608,6 +3608,41 @@
           showToast('已清空全部本地数据');
         });
       });
+
+      const refreshCacheBtn = document.getElementById('refresh-cache-btn');
+      if (refreshCacheBtn) {
+        refreshCacheBtn.addEventListener('click', () => {
+          if (navigator.onLine === false) {
+            showToast('当前离线，已保留缓存', 'info');
+            return;
+          }
+          openConfirm('确定刷新缓存吗？只清应用缓存并重新加载最新版，不会删除任何本地账本数据。', async () => {
+            if (navigator.onLine === false) {
+              showToast('当前离线，已保留缓存', 'info');
+              return;
+            }
+            const appBase = new URL('./', window.location.href).href;
+            const cleanup = (async () => {
+              if ('caches' in window) {
+                const keys = await caches.keys();
+                await Promise.all(keys.filter(k => k.startsWith('personal-bill-')).map(k => caches.delete(k)));
+              }
+              if ('serviceWorker' in navigator) {
+                const regs = await navigator.serviceWorker.getRegistrations();
+                await Promise.all(regs.filter(r => r.scope === appBase || r.scope.startsWith(appBase)).map(r => r.unregister()));
+              }
+            })();
+            const timeout = new Promise(resolve => setTimeout(resolve, 3000));
+            try {
+              await Promise.race([cleanup, timeout]);
+            } catch (e) {
+              // 清理失败或超时仍兜底重载页面
+            } finally {
+              window.location.reload();
+            }
+          });
+        });
+      }
     }
 
     // =========================================================================
@@ -3726,8 +3761,6 @@
       loadState();
       bindEvents();
       document.getElementById('app-splash').addEventListener('click', dismissSplash);
-      document.getElementById('replay-splash-logo').addEventListener('click', () => playSplash(1850));
-      document.getElementById('replay-splash-btn').addEventListener('click', () => playSplash(1850));
       executeRecurring(false, true);
       switchTab('overview');
       let splashPlayed = false;
