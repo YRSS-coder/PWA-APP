@@ -16,6 +16,9 @@
     const PRIVACY_KEY = 'standalone_ledger_v1_privacy';
     const LAST_EXPORT_KEY = 'standalone_ledger_v1_last_export_at';
     const CORRUPT_KEY = 'standalone_ledger_v1_corrupt_bak';
+    const CLIP_CONSUMED_KEY = 'standalone_ledger_v1_clip_consumed';
+    const CLIP_CONSUMED_MAX = 200;
+    let activeClipDraftId = null;
     const SCHEMA_VERSION = 1;
     const XLSX_SRI = 'sha384-EnyY0/GSHQGSxSgMwaIPzSESbqoOLSexfnSMN2AP+39Ckmn92stwABZynq1JyzdT';
     let lastPersistedRaw = null;
@@ -2175,6 +2178,10 @@
     function closeExpenseModal() {
       document.getElementById('expense-modal').classList.add('hidden');
       document.body.classList.remove('modal-open');
+      if (activeClipDraftId) {
+        markClipDraftConsumed(activeClipDraftId);
+        activeClipDraftId = null;
+      }
     }
 
     function deleteExpenseWithConfirm(id) {
@@ -3264,6 +3271,13 @@
           next.expenses.push(cleaned);
         }
         if (!commitState(next)) return;
+        if (activeClipDraftId) {
+          markClipDraftConsumed(activeClipDraftId);
+          activeClipDraftId = null;
+          if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+            try { navigator.clipboard.writeText('').catch(() => {}); } catch (e) {}
+          }
+        }
         showToast(id ? '已更新记录' : '记账成功');
         closeExpenseModal();
         renderAll();
@@ -3800,62 +3814,92 @@
       splashTimerId = setTimeout(dismissSplash, reduceMotion ? 650 : durationMs);
     }
 
-    // URL 参数预填（同时支持 query ?amount=... 与 hash #/add?amount=...，hash 优先于 query）
-    function applyUrlPrefill() {
-      let searchParams;
-      let hashParams = null;
-      const rawHash = window.location.hash || '';
+    // 剪贴板记账（载荷格式：#acc|draftId|amount|account|note）
+    function loadClipConsumed() {
       try {
-        searchParams = new URLSearchParams(window.location.search);
-        const qIdx = rawHash.indexOf('?');
-        if (qIdx >= 0) {
-          hashParams = new URLSearchParams(rawHash.slice(qIdx + 1));
-        }
+        const raw = localStorage.getItem(CLIP_CONSUMED_KEY);
+        const arr = raw ? JSON.parse(raw) : [];
+        return Array.isArray(arr) ? arr.filter(x => typeof x === 'string' && x) : [];
       } catch (e) {
-        return false;
+        return [];
       }
-      const keys = ['amount', 'note', 'account', 'category', 'type'];
-      const hasHashPrefill = !!(hashParams && keys.some(k => hashParams.has(k)));
-      const hasSearchPrefill = keys.some(k => searchParams.has(k));
-      if (!hasHashPrefill && !hasSearchPrefill) return false;
+    }
 
-      const getParam = (k) => (hashParams && hashParams.has(k)) ? hashParams.get(k) : searchParams.get(k);
-      const rawType = safeStr(getParam('type'), 20).trim().toLowerCase();
-      const type = (rawType === 'income' || rawType === 'transfer' || rawType === 'expense') ? rawType : 'expense';
-      const rawAmt = safeStr(getParam('amount'), 40).replace(/[¥￥,\s]/g, '');
+    function isClipDraftConsumed(draftId) {
+      if (!draftId) return false;
+      return loadClipConsumed().includes(draftId);
+    }
+
+    function markClipDraftConsumed(draftId) {
+      if (!draftId) return;
+      try {
+        const list = loadClipConsumed().filter(x => x !== draftId);
+        list.push(draftId);
+        const trimmed = list.length > CLIP_CONSUMED_MAX ? list.slice(list.length - CLIP_CONSUMED_MAX) : list;
+        localStorage.setItem(CLIP_CONSUMED_KEY, JSON.stringify(trimmed));
+      } catch (e) {}
+    }
+
+    function parseClipboardPayload(rawText) {
+      const trimmed = String(rawText || '').trim();
+      if (!trimmed || !trimmed.startsWith('#acc|')) return null;
+      const parts = trimmed.split('|');
+      if (parts.length < 3) return null;
+      const draftId = safeStr(parts[1], 80).trim();
+      const rawAmt = safeStr(parts[2], 40).replace(/[¥￥,\s]/g, '');
       const parsedAmt = rawAmt ? safeAmount(rawAmt) : null;
       const amount = (parsedAmt !== null && parsedAmt > 0) ? parsedAmt : null;
-      const note = safeStr(getParam('note'), 500).trim();
-      const account = safeStr(getParam('account'), 60).trim() || '微信';
-      const rawCat = safeStr(getParam('category'), 30).trim();
+      if (!draftId || amount === null) return null;
+      const account = safeStr(parts[3] || '', 60).trim() || '微信';
+      const note = safeStr(parts.slice(4).join('|'), 500).trim();
+      return {
+        draftId,
+        amount,
+        account,
+        note,
+        category: guessCategory(note, 'expense')
+      };
+    }
 
-      const validCats = type === 'income' ? ['收入'] : type === 'transfer' ? ['转账'] : EXPENSE_CATEGORIES;
-      const category = (rawCat && validCats.includes(rawCat))
-        ? rawCat
-        : guessCategory(note, type);
-
-      // 清除已消费的 hash / query 参数，防止刷新重复弹窗
-      try {
-        keys.forEach(k => searchParams.delete(k));
-        const qs = searchParams.toString();
-        const cleanHash = hasHashPrefill ? '' : rawHash;
-        const cleanUrl = `${window.location.pathname}${qs ? `?${qs}` : ''}${cleanHash}`;
-        window.history.replaceState(null, '', cleanUrl);
-      } catch (e) {}
-
-      openExpenseModal(null);
-      setModalType(type, { skipRenders: true });
-      renderModalCategoryGrid(validCats, category);
-      renderModalAccountChips(account, '');
-      const amtEl = document.getElementById('m-amount');
-      const noteEl = document.getElementById('m-note');
-      if (amtEl) {
-        amtEl.value = amount !== null ? String(amount) : '';
-        modalAmountTouched = amount !== null;
+    function handlePasteAccounting() {
+      if (!navigator.clipboard || typeof navigator.clipboard.readText !== 'function') {
+        showToast('当前环境不支持读取剪贴板', 'info');
+        return;
       }
-      if (noteEl) noteEl.value = note;
-      syncModalMetaPills();
-      return true;
+      // 必须在点击手势内同步调用 readText()，兼容 iOS Safari / PWA
+      let readPromise;
+      try {
+        readPromise = navigator.clipboard.readText();
+      } catch (e) {
+        showToast('剪贴板读取失败，请确认已允许粘贴', 'info');
+        return;
+      }
+      readPromise.then((text) => {
+        const parsed = parseClipboardPayload(text);
+        if (!parsed) {
+          showToast('剪贴板没有可识别的记账载荷', 'info');
+          return;
+        }
+        if (isClipDraftConsumed(parsed.draftId)) {
+          showToast('这笔剪贴板账单已处理过', 'info');
+          return;
+        }
+        openExpenseModal(null);
+        setModalType('expense', { skipRenders: true });
+        renderModalCategoryGrid(EXPENSE_CATEGORIES, parsed.category);
+        renderModalAccountChips(parsed.account, '');
+        const amtEl = document.getElementById('m-amount');
+        const noteEl = document.getElementById('m-note');
+        if (amtEl) {
+          amtEl.value = String(parsed.amount);
+          modalAmountTouched = true;
+        }
+        if (noteEl) noteEl.value = parsed.note;
+        activeClipDraftId = parsed.draftId;
+        syncModalMetaPills();
+      }).catch(() => {
+        showToast('未读取到剪贴板内容（可能未授权或已取消）', 'info');
+      });
     }
 
     // 启动应用（等 defer 脚本如 Chart.js 就绪后再初始化，顶层 4s 开屏兜底已提前启动）
@@ -3865,12 +3909,13 @@
       loadState();
       bindEvents();
       document.getElementById('app-splash').addEventListener('click', dismissSplash);
+      const pasteBtn = document.getElementById('paste-add-btn');
+      if (pasteBtn) pasteBtn.addEventListener('click', handlePasteAccounting);
       executeRecurring(false, true);
       switchTab('overview');
-      const hasPrefill = applyUrlPrefill();
       let splashPlayed = false;
       try { splashPlayed = sessionStorage.getItem('pb_splash_played') === '1'; sessionStorage.setItem('pb_splash_played', '1'); } catch (e) {}
-      if (splashPlayed || hasPrefill) {
+      if (splashPlayed) {
         stopSplashLoop();
         const ov = document.getElementById('app-splash');
         if (ov) { ov.classList.add('hidden'); ov.style.display = 'none'; }
@@ -3894,13 +3939,6 @@
       });
       window.addEventListener('pageshow', (ev) => {
         if (ev.persisted) dismissSplash();
-      });
-      window.addEventListener('hashchange', () => {
-        if (applyUrlPrefill()) {
-          stopSplashLoop();
-          const ov = document.getElementById('app-splash');
-          if (ov) { ov.classList.add('hidden'); ov.style.display = 'none'; }
-        }
       });
       if ('serviceWorker' in navigator) {
         window.addEventListener('load', () => {
