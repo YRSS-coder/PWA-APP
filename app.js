@@ -1851,8 +1851,135 @@
     }
 
     // =========================================================================
-    // 13. 记一笔 / 编辑弹窗逻辑
+    // 13. 记一笔 / 编辑弹窗逻辑（紧凑三段式 + 账户 Chips + 微胶囊）
     // =========================================================================
+    let modalCustomAccounts = [];
+    let modalCustomAccTarget = 'from';
+    let modalIncludePendingAcc = false;
+
+    function getAccountDotColor(acc) {
+      if (/微信/.test(acc)) return '#2563EB';
+      if (/支付宝/.test(acc)) return '#0284C7';
+      if (/银行/.test(acc)) return '#06B6D4';
+      if (/现金/.test(acc)) return '#0D9488';
+      return '#94A3B8';
+    }
+
+    function getModalAccountList(selectedFrom, selectedTo) {
+      const list = [...DEFAULT_ACCOUNTS];
+      const pushUnique = (name) => {
+        const t = String(name || '').trim();
+        if (!t || list.includes(t)) return;
+        if (t === '待核对账户' && !modalIncludePendingAcc) return;
+        list.push(t);
+      };
+      getAllAccounts().forEach(pushUnique);
+      modalCustomAccounts.forEach(pushUnique);
+      if (selectedFrom) pushUnique(selectedFrom);
+      if (selectedTo) pushUnique(selectedTo);
+      return list;
+    }
+
+    function renderModalAccountChips(selectedFrom, selectedTo) {
+      const fromEl = document.getElementById('m-account');
+      const toEl = document.getElementById('m-transfer-to');
+      const fromBox = document.getElementById('m-account-chips');
+      const toBox = document.getElementById('m-transfer-to-chips');
+      if (!fromEl || !toEl || !fromBox || !toBox) return;
+
+      const isTransfer = ui.modalType === 'transfer';
+      const list = getModalAccountList(selectedFrom, selectedTo);
+      let fromVal = String(selectedFrom || fromEl.value || '微信').trim() || '微信';
+      if (!list.includes(fromVal)) fromVal = list[0] || '微信';
+      let toVal = String(selectedTo !== undefined ? selectedTo : toEl.value || '').trim();
+
+      if (isTransfer) {
+        if (!toVal || toVal === fromVal || !list.includes(toVal)) {
+          toVal = list.find(a => a !== fromVal) || '';
+        }
+      }
+
+      fromEl.value = fromVal;
+      toEl.value = isTransfer ? toVal : '';
+
+      const gridClass = list.length <= 3 ? 'acc-chips-grid' : 'acc-chips-wrap';
+      const buildChip = (acc, role, active, disabled) => {
+        const safe = escapeHtml(acc);
+        const dot = getAccountDotColor(acc);
+        return `<button type="button" data-acc-role="${role}" data-acc-val="${safe}" class="acc-chip${active ? ' is-active' : ''}${disabled ? ' is-disabled' : ''}"${disabled ? ' disabled' : ''}><span class="acc-dot" style="background:${dot}"></span><span class="truncate">${safe}</span></button>`;
+      };
+
+      fromBox.className = 'acc-chips-wrap';
+      fromBox.innerHTML = list.map(a => buildChip(a, 'from', a === fromVal, false)).join('')
+        + `<button type="button" data-acc-add="from" class="acc-chip is-add">+ 其他</button>`;
+
+      toBox.className = 'acc-chips-wrap';
+      toBox.innerHTML = list.map(a => buildChip(a, 'to', a === toVal, a === fromVal)).join('')
+        + `<button type="button" data-acc-add="to" class="acc-chip is-add">+ 其他</button>`;
+    }
+
+    function formatModalTimePill(localStr) {
+      if (!localStr || localStr.length < 16) return '选择时间';
+      const now = nowShanghaiParts();
+      const ymd = localStr.slice(0, 10);
+      const hm = localStr.slice(11, 16);
+      if (ymd === now.ymd) return `今天 ${hm}`;
+      const yestYmd = toShanghaiParts(new Date(Date.now() - 86400000))?.ymd;
+      if (ymd === yestYmd) return `昨天 ${hm}`;
+      return `${ymd.slice(5)} ${hm}`;
+    }
+
+    function syncModalMetaPills() {
+      const timeVal = document.getElementById('m-time').value;
+      const timePill = document.getElementById('m-time-pill');
+      const now = nowShanghaiParts();
+      if (timePill) {
+        const isToday = timeVal && timeVal.slice(0, 10) === now.ymd;
+        timePill.textContent = `🕒 ${formatModalTimePill(timeVal)}`;
+        timePill.classList.toggle('is-active', !isToday);
+      }
+
+      const isExpense = ui.modalType === 'expense';
+      const tripPill = document.getElementById('m-trip-pill');
+      const tripPop = document.getElementById('m-trip-pop');
+      const tripVal = document.getElementById('m-trip').value.trim();
+      const reimbursed = document.getElementById('m-reimbursed').checked;
+      const reimbBtn = document.getElementById('m-reimbursed-btn');
+
+      if (tripPill) {
+        tripPill.classList.toggle('hidden', !isExpense);
+        if (tripVal) {
+          tripPill.classList.add('is-active');
+          tripPill.innerHTML = `<span>🧳 ${escapeHtml(tripVal)} · ${reimbursed ? '已报销' : '待报销'}</span><span data-trip-clear="1" class="meta-pill-x" aria-label="清除出差">×</span>`;
+        } else {
+          tripPill.classList.remove('is-active');
+          tripPill.textContent = '🧳 出差';
+        }
+      }
+      if (!isExpense && tripPop) tripPop.classList.add('hidden');
+      if (reimbBtn) {
+        const showReimb = isExpense && tripVal.length > 0;
+        reimbBtn.classList.toggle('hidden', !showReimb);
+        reimbBtn.classList.toggle('is-active', reimbursed);
+        reimbBtn.textContent = reimbursed ? '✓ 已报销' : '待报销';
+      }
+      renderModalTripQuickList();
+    }
+
+    function renderModalTripQuickList() {
+      const box = document.getElementById('m-trip-quick-list');
+      if (!box) return;
+      const trips = getAllTrips().slice(0, 4);
+      if (trips.length === 0) {
+        box.classList.add('hidden');
+        box.innerHTML = '';
+        return;
+      }
+      const cur = document.getElementById('m-trip').value.trim();
+      box.classList.remove('hidden');
+      box.innerHTML = trips.map(t => `<button type="button" data-quick-trip="${escapeHtml(t)}" class="meta-pill${t === cur ? ' is-active' : ''}">${escapeHtml(t)}</button>`).join('');
+    }
+
     function setModalType(type) {
       ui.modalType = type;
       document.querySelectorAll('.m-type-btn').forEach(btn => {
@@ -1862,20 +1989,23 @@
           : type === 'income'
             ? 'bg-emerald-600 text-white shadow-pill'
             : 'bg-gradient-to-r from-[#2563EB] to-[#0EA5E9] text-white shadow-pill';
-        btn.className = `m-type-btn py-2 rounded-full text-xs font-semibold transition-all cursor-pointer ${active ? activeStyle : 'text-slate-500 hover:text-slate-700'}`;
+        btn.className = `m-type-btn py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${active ? activeStyle : 'text-slate-500 hover:text-slate-700'}`;
       });
 
       const catSel = document.getElementById('m-category');
+      const catWrap = document.getElementById('m-category-wrap');
       const cats = type === 'income' ? ['收入'] : type === 'transfer' ? ['转账'] : EXPENSE_CATEGORIES;
       catSel.innerHTML = cats.map(c => `<option value="${c}">${c}</option>`).join('');
+      if (catWrap) catWrap.classList.toggle('hidden', type !== 'expense');
       renderModalCategoryGrid(cats, catSel.value || cats[0]);
 
-      document.getElementById('m-account-label').textContent = type === 'transfer' ? '转出账户' : '账户';
+      document.getElementById('m-account-label').textContent = type === 'transfer' ? '转出' : '账户';
       document.getElementById('m-transfer-to-wrap').classList.toggle('hidden', type !== 'transfer');
-      const accRow = document.getElementById('m-account-row');
-      if (accRow) accRow.className = type === 'transfer' ? 'grid grid-cols-2 gap-3' : 'grid grid-cols-1 gap-3';
-      document.getElementById('m-trip-row').classList.toggle('hidden', type !== 'expense');
-      updateReimbursedVisibility();
+      const swapBtn = document.getElementById('m-transfer-swap-btn');
+      if (swapBtn) swapBtn.classList.toggle('hidden', type !== 'transfer');
+
+      renderModalAccountChips(document.getElementById('m-account').value, document.getElementById('m-transfer-to').value);
+      syncModalMetaPills();
     }
 
     function renderModalCategoryGrid(cats, selectedCat) {
@@ -1890,13 +2020,13 @@
         catSel.appendChild(opt);
       }
       catSel.value = activeCat;
-      grid.className = cats.length === 1 ? 'grid grid-cols-1 gap-2' : 'grid grid-cols-5 gap-2';
+      grid.className = cats.length === 1 ? 'grid grid-cols-1 gap-1.5' : 'grid grid-cols-5 gap-1.5';
       grid.innerHTML = cats.map(c => {
         const meta = getCategoryMeta(c);
         const isAct = c === activeCat;
         const safeCat = escapeHtml(c);
         return `
-          <button type="button" data-pick-cat="${safeCat}" class="flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-2xl border transition-all active:scale-95 cursor-pointer ${
+          <button type="button" data-pick-cat="${safeCat}" class="flex flex-col items-center justify-center gap-1 py-1.5 px-1 rounded-2xl border transition-all active:scale-95 cursor-pointer ${
             isAct
               ? 'bg-sky-500/15 dark:bg-sky-400/20 border-sky-400/70 dark:border-sky-400/50 text-sky-700 dark:text-sky-200 shadow-sm'
               : 'bg-white/55 dark:bg-white/[0.04] border-white/75 dark:border-white/[0.08] text-slate-600 dark:text-slate-300 hover:bg-white/85 dark:hover:bg-white/[0.09]'
@@ -1913,41 +2043,47 @@
     }
 
     function updateReimbursedVisibility() {
-      const hasTrip = document.getElementById('m-trip').value.trim().length > 0;
-      const show = ui.modalType === 'expense' && hasTrip;
-      document.getElementById('m-reimbursed-wrap').classList.toggle('hidden', !show);
-      const tripRow = document.getElementById('m-trip-row');
-      if (tripRow) tripRow.className = show ? 'grid grid-cols-[1fr_auto] gap-3 items-end' : 'grid grid-cols-1 gap-3 items-end';
+      syncModalMetaPills();
     }
 
     function openExpenseModal(editId = null, presetDate = null) {
       const modal = document.getElementById('expense-modal');
       const delBtn = document.getElementById('m-delete-btn');
+      const timePop = document.getElementById('m-time-pop');
+      const tripPop = document.getElementById('m-trip-pop');
+      const customAccPop = document.getElementById('m-custom-acc-pop');
+      if (timePop) timePop.classList.add('hidden');
+      if (tripPop) tripPop.classList.add('hidden');
+      if (customAccPop) customAccPop.classList.add('hidden');
+      modalCustomAccounts = [];
 
       if (editId) {
         const rec = state.expenses.find(e => e.id === editId);
         if (!rec) { showToast('记录不存在，可能已被删除', 'error'); return; }
+        modalIncludePendingAcc = rec.account === '待核对账户' || rec.transfer_to === '待核对账户';
         document.getElementById('modal-title').textContent = '编辑流水';
         document.getElementById('m-id').value = rec.id;
+        document.getElementById('m-account').value = rec.account || '微信';
+        document.getElementById('m-transfer-to').value = rec.transfer_to || '';
         setModalType(rec.type);
         document.getElementById('m-amount').value = safeAmount(rec.amount) ?? '';
         const baseCats = rec.type === 'income' ? ['收入'] : rec.type === 'transfer' ? ['转账'] : EXPENSE_CATEGORIES;
         const catsForEdit = (rec.category && !baseCats.includes(rec.category)) ? [...baseCats, rec.category] : baseCats;
         renderModalCategoryGrid(catsForEdit, rec.category);
-        document.getElementById('m-account').value = rec.account || '微信';
-        document.getElementById('m-transfer-to').value = rec.transfer_to || '';
+        renderModalAccountChips(rec.account || '微信', rec.transfer_to || '');
         document.getElementById('m-time').value = toShanghaiParts(rec.occurred_at)?.inputLocal || nowShanghaiParts().inputLocal;
         document.getElementById('m-trip').value = rec.trip || '';
         document.getElementById('m-reimbursed').checked = Boolean(rec.reimbursed);
         document.getElementById('m-note').value = rec.note || '';
         delBtn.classList.remove('hidden');
       } else {
+        modalIncludePendingAcc = false;
         document.getElementById('modal-title').textContent = '记一笔';
         document.getElementById('m-id').value = '';
-        setModalType('expense');
-        document.getElementById('m-amount').value = '';
         document.getElementById('m-account').value = '微信';
         document.getElementById('m-transfer-to').value = '';
+        setModalType('expense');
+        document.getElementById('m-amount').value = '';
         const now = nowShanghaiParts();
         document.getElementById('m-time').value = presetDate ? `${presetDate}T${now.hour}:${now.minute}` : now.inputLocal;
         document.getElementById('m-trip').value = '';
@@ -1955,12 +2091,12 @@
         document.getElementById('m-note').value = '';
         delBtn.classList.add('hidden');
       }
-      updateReimbursedVisibility();
+      syncModalMetaPills();
       modal.classList.remove('hidden');
       const amtEl = document.getElementById('m-amount');
       amtEl.type = ui.privacyMode ? 'text' : 'number';
       amtEl.classList.toggle('privacy-mask', ui.privacyMode);
-      setTimeout(() => amtEl.focus(), 50);
+      if (!editId) setTimeout(() => amtEl.focus(), 50);
     }
 
     function closeExpenseModal() {
@@ -2847,6 +2983,87 @@
         btn.addEventListener('click', () => setModalType(btn.dataset.mtype));
       });
       document.getElementById('m-trip').addEventListener('input', updateReimbursedVisibility);
+      document.getElementById('m-time').addEventListener('change', syncModalMetaPills);
+      document.getElementById('m-time').addEventListener('input', syncModalMetaPills);
+      document.getElementById('m-time-pill').addEventListener('click', () => {
+        document.getElementById('m-time-pop').classList.toggle('hidden');
+        document.getElementById('m-trip-pop').classList.add('hidden');
+      });
+      document.getElementById('m-time-now-btn').addEventListener('click', () => {
+        document.getElementById('m-time').value = nowShanghaiParts().inputLocal;
+        syncModalMetaPills();
+      });
+      document.getElementById('m-time-yest-btn').addEventListener('click', () => {
+        const cur = document.getElementById('m-time').value;
+        const hm = cur && cur.length >= 16 ? cur.slice(11, 16) : `${nowShanghaiParts().hour}:${nowShanghaiParts().minute}`;
+        const yest = toShanghaiParts(new Date(Date.now() - 86400000));
+        if (yest) document.getElementById('m-time').value = `${yest.ymd}T${hm}`;
+        syncModalMetaPills();
+      });
+      document.getElementById('m-trip-pill').addEventListener('click', (ev) => {
+        if (ev.target.closest('[data-trip-clear]')) {
+          document.getElementById('m-trip').value = '';
+          document.getElementById('m-reimbursed').checked = false;
+          document.getElementById('m-trip-pop').classList.add('hidden');
+          syncModalMetaPills();
+          return;
+        }
+        document.getElementById('m-trip-pop').classList.toggle('hidden');
+        document.getElementById('m-time-pop').classList.add('hidden');
+        syncModalMetaPills();
+      });
+      document.getElementById('m-trip-quick-list').addEventListener('click', (ev) => {
+        const btn = ev.target.closest('[data-quick-trip]');
+        if (!btn) return;
+        document.getElementById('m-trip').value = btn.dataset.quickTrip;
+        syncModalMetaPills();
+      });
+      document.getElementById('m-reimbursed-btn').addEventListener('click', () => {
+        const chk = document.getElementById('m-reimbursed');
+        chk.checked = !chk.checked;
+        syncModalMetaPills();
+      });
+      const onAccChipClick = (ev) => {
+        const addBtn = ev.target.closest('[data-acc-add]');
+        if (addBtn) {
+          modalCustomAccTarget = addBtn.dataset.accAdd;
+          const pop = document.getElementById('m-custom-acc-pop');
+          const inp = document.getElementById('m-custom-acc-input');
+          pop.classList.remove('hidden');
+          inp.value = '';
+          setTimeout(() => inp.focus(), 40);
+          return;
+        }
+        const chip = ev.target.closest('[data-acc-val]');
+        if (!chip || chip.disabled) return;
+        const role = chip.dataset.accRole;
+        const val = chip.dataset.accVal;
+        if (role === 'from') renderModalAccountChips(val, document.getElementById('m-transfer-to').value);
+        else renderModalAccountChips(document.getElementById('m-account').value, val);
+      };
+      document.getElementById('m-account-chips').addEventListener('click', onAccChipClick);
+      document.getElementById('m-transfer-to-chips').addEventListener('click', onAccChipClick);
+      document.getElementById('m-transfer-swap-btn').addEventListener('click', () => {
+        const fromV = document.getElementById('m-account').value;
+        const toV = document.getElementById('m-transfer-to').value;
+        if (!toV) return;
+        renderModalAccountChips(toV, fromV);
+      });
+      const applyCustomAcc = () => {
+        const val = document.getElementById('m-custom-acc-input').value.trim().slice(0, 60);
+        if (!val) { showToast('请输入账户名称', 'error'); return; }
+        if (!modalCustomAccounts.includes(val)) modalCustomAccounts.push(val);
+        document.getElementById('m-custom-acc-pop').classList.add('hidden');
+        if (modalCustomAccTarget === 'to') renderModalAccountChips(document.getElementById('m-account').value, val);
+        else renderModalAccountChips(val, document.getElementById('m-transfer-to').value);
+      };
+      document.getElementById('m-custom-acc-ok').addEventListener('click', applyCustomAcc);
+      document.getElementById('m-custom-acc-cancel').addEventListener('click', () => {
+        document.getElementById('m-custom-acc-pop').classList.add('hidden');
+      });
+      document.getElementById('m-custom-acc-input').addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') { ev.preventDefault(); applyCustomAcc(); }
+      });
       document.getElementById('m-delete-btn').addEventListener('click', () => {
         const id = document.getElementById('m-id').value;
         if (id) deleteExpenseWithConfirm(id);

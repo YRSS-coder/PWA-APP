@@ -757,85 +757,103 @@
     <div id="detail-drawer-footer" class="drawer-footer px-5 pt-3 border-t border-black/[0.05] dark:border-white/[0.08] shrink-0"></div>
   </aside>
 
-  <!-- 全局：记一笔 / 编辑（iOS 底部抽屉 + 桌面居中弹窗） -->
+  <!-- 全局：记一笔 / 编辑（紧凑三段式：iOS 底部抽屉 + 桌面居中弹窗） -->
   <div id="expense-modal" class="hidden fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4">
-    <div class="sheet-enter liquid-modal w-full max-w-md rounded-t-[30px] sm:rounded-[30px] border-t sm:border border-white/85 dark:border-white/[0.14] overflow-hidden">
-      <!-- iOS 底部抽屉小横条 -->
-      <div class="sm:hidden flex justify-center pt-2.5 pb-1">
-        <span class="w-10 h-1 rounded-full bg-slate-400/45 dark:bg-white/25"></span>
-      </div>
-      <div class="px-6 py-3.5 sm:py-4 border-b border-black/[0.05] dark:border-white/[0.08] flex items-center justify-between">
-        <h3 id="modal-title" class="text-base font-semibold tracking-[-0.015em]">记一笔</h3>
-        <button id="close-modal-btn" type="button" class="lg-btn w-8 h-8 rounded-full text-slate-500 dark:text-slate-300 flex items-center justify-center cursor-pointer">✕</button>
-      </div>
+    <form id="expense-modal-form" class="sheet-enter liquid-modal modal-shell w-full max-w-md rounded-t-[30px] sm:rounded-[30px] border-t sm:border border-white/85 dark:border-white/[0.14]">
+      <input id="m-id" type="hidden" />
+      <input id="m-account" type="hidden" value="微信" />
+      <input id="m-transfer-to" type="hidden" value="" />
+      <select id="m-category" class="hidden"></select>
+      <input id="m-reimbursed" type="checkbox" class="hidden" />
 
-      <form id="expense-modal-form" class="px-6 pt-4 pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))] sm:py-6 space-y-4 max-h-[84vh] overflow-y-auto">
-        <input id="m-id" type="hidden" />
-
-        <!-- Apple 分段类型切换 -->
-        <div class="lg-segment grid grid-cols-3 gap-1 p-1 rounded-full">
-          <button type="button" data-mtype="expense" class="m-type-btn py-2 rounded-full text-xs font-semibold transition-all cursor-pointer">支出</button>
-          <button type="button" data-mtype="income" class="m-type-btn py-2 rounded-full text-xs font-semibold transition-all cursor-pointer">收入</button>
-          <button type="button" data-mtype="transfer" class="m-type-btn py-2 rounded-full text-xs font-semibold transition-all cursor-pointer">转账</button>
+      <!-- 1. 紧凑顶栏：抓手 + 小标题 + 类型分段 + 关闭 -->
+      <div class="shrink-0 px-5 pt-2 pb-2.5 border-b border-black/[0.05] dark:border-white/[0.08]">
+        <div class="sm:hidden flex justify-center pb-2">
+          <span class="w-10 h-1 rounded-full bg-slate-400/45 dark:bg-white/25"></span>
         </div>
+        <div class="flex items-center justify-between gap-2.5">
+          <h3 id="modal-title" class="text-sm font-semibold tracking-[-0.015em] whitespace-nowrap shrink-0">记一笔</h3>
+          <div class="lg-segment flex-1 grid grid-cols-3 gap-1 p-1 rounded-full">
+            <button type="button" data-mtype="expense" class="m-type-btn py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer">支出</button>
+            <button type="button" data-mtype="income" class="m-type-btn py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer">收入</button>
+            <button type="button" data-mtype="transfer" class="m-type-btn py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer">转账</button>
+          </div>
+          <button id="close-modal-btn" type="button" aria-label="关闭" class="lg-btn w-7 h-7 rounded-full text-slate-500 dark:text-slate-300 text-xs flex items-center justify-center cursor-pointer shrink-0">✕</button>
+        </div>
+      </div>
 
-        <!-- 超大居中金额输入区 -->
-        <div class="rounded-2xl bg-white/60 dark:bg-white/[0.04] border border-white/80 dark:border-white/[0.09] px-4 py-3 text-center">
-          <label for="m-amount" class="block text-[11px] font-medium text-slate-400 mb-1">输入金额</label>
+      <!-- 2. 可滚内容区（默认态一屏免滚） -->
+      <div class="flex-1 overflow-y-auto px-5 py-3 space-y-2.5">
+        <!-- 金额 + 单行备注融合卡 -->
+        <div class="modal-amount-card px-3.5 py-2">
           <div class="flex items-baseline justify-center gap-1">
-            <span class="text-2xl font-bold text-slate-400">¥</span>
-            <input id="m-amount" type="number" inputmode="decimal" step="0.01" min="0" required placeholder="0.00" class="w-full max-w-[220px] text-center text-3xl sm:text-4xl font-bold tracking-[-0.03em] tabular-nums bg-transparent focus:outline-none text-slate-900 dark:text-white placeholder:text-slate-300 dark:placeholder:text-slate-600" />
+            <span class="text-xl font-bold text-slate-400">¥</span>
+            <input id="m-amount" type="number" inputmode="decimal" step="0.01" min="0" required placeholder="0.00" aria-label="金额" class="w-full max-w-[220px] text-center text-3xl font-bold tracking-[-0.03em] tabular-nums bg-transparent focus:outline-none text-slate-900 dark:text-white placeholder:text-slate-300 dark:placeholder:text-slate-600" />
+          </div>
+          <div class="modal-note-divider mt-1.5 pt-2 flex items-center gap-2">
+            <svg class="w-3.5 h-3.5 text-slate-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h10"/></svg>
+            <input id="m-note" type="text" placeholder="添加备注（选填）..." class="w-full text-xs bg-transparent focus:outline-none text-slate-700 dark:text-slate-200 placeholder:text-slate-400" />
           </div>
         </div>
 
-        <!-- 快捷分类点选网格（同步隐藏 select 保持表单兼容） -->
-        <div>
-          <label class="block text-xs font-medium text-slate-500 mb-2">选择分类</label>
-          <select id="m-category" class="hidden"></select>
-          <div id="m-category-grid" class="grid grid-cols-5 gap-2"></div>
+        <!-- 分类图标网格（收入/转账自动隐藏） -->
+        <div id="m-category-wrap">
+          <div id="m-category-grid" class="grid grid-cols-5 gap-1.5"></div>
         </div>
 
-        <div id="m-account-row" class="grid grid-cols-1 gap-3">
-          <div class="min-w-0">
-            <label id="m-account-label" class="block text-xs font-medium text-slate-500 mb-1">账户</label>
-            <input id="m-account" list="account-datalist" required value="微信" class="w-full px-3.5 py-2 text-sm rounded-xl lg-control" />
+        <!-- 账户点选 Chips（转账自动展开双行 + ⇄ 互换） -->
+        <div id="m-account-row" class="space-y-2">
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <span id="m-account-label" class="text-[11px] font-medium text-slate-400">账户</span>
+              <button id="m-transfer-swap-btn" type="button" class="hidden meta-pill" title="互换转出与转入账户">⇄ 互换</button>
+            </div>
+            <div id="m-account-chips" class="acc-chips-grid"></div>
           </div>
-          <div id="m-transfer-to-wrap" class="hidden min-w-0">
-            <label class="block text-xs font-medium text-slate-500 mb-1">转入账户</label>
-            <input id="m-transfer-to" list="account-datalist" placeholder="如：银行卡" class="w-full px-3.5 py-2 text-sm rounded-xl lg-control" />
+          <div id="m-transfer-to-wrap" class="hidden space-y-1.5">
+            <span class="block text-[11px] font-medium text-slate-400">转入</span>
+            <div id="m-transfer-to-chips" class="acc-chips-grid"></div>
           </div>
-        </div>
-
-        <div>
-          <label class="block text-xs font-medium text-slate-500 mb-1">发生时间（Asia/Shanghai）</label>
-          <input id="m-time" type="datetime-local" required class="w-full px-3.5 py-2 text-sm rounded-xl lg-control" />
-        </div>
-
-        <div id="m-trip-row" class="grid grid-cols-1 gap-3 items-end">
-          <div class="min-w-0">
-            <label class="block text-xs font-medium text-slate-500 mb-1">出差标签（留空=非出差）</label>
-            <input id="m-trip" list="trip-datalist" placeholder="如：上海出差12月" class="w-full px-3.5 py-2 text-sm rounded-xl lg-control" />
-          </div>
-          <label id="m-reimbursed-wrap" class="hidden flex items-center gap-2 pb-2.5 text-xs font-semibold cursor-pointer">
-            <input id="m-reimbursed" type="checkbox" class="rounded accent-sky-500 w-4 h-4" />
-            已报销
-          </label>
-        </div>
-
-        <div>
-          <label class="block text-xs font-medium text-slate-500 mb-1">备注</label>
-          <input id="m-note" type="text" placeholder="写点说明..." class="w-full px-3.5 py-2 text-sm rounded-xl lg-control" />
-        </div>
-
-        <div class="pt-2 flex items-center justify-between gap-2">
-          <button id="m-delete-btn" type="button" class="hidden lg-btn-danger px-4 py-2 rounded-full text-xs font-semibold cursor-pointer">删除</button>
-          <div class="ml-auto flex items-center gap-2">
-            <button id="m-cancel-btn" type="button" class="lg-btn px-4 py-2 rounded-full text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">取消</button>
-            <button type="submit" class="gemini-btn px-5 py-2 rounded-full text-white text-xs font-semibold shadow-gemini transition cursor-pointer">保存</button>
+          <!-- 自定义账户内联输入框 -->
+          <div id="m-custom-acc-pop" class="hidden inline-pop flex items-center gap-1.5 pt-1">
+            <input id="m-custom-acc-input" type="text" placeholder="输入自定义账户名..." class="flex-1 h-8 px-3 text-xs rounded-full lg-control" />
+            <button id="m-custom-acc-ok" type="button" class="lg-btn-sky h-8 px-3 rounded-full text-xs font-semibold cursor-pointer shrink-0">确定</button>
+            <button id="m-custom-acc-cancel" type="button" class="lg-btn h-8 px-2.5 rounded-full text-xs text-slate-500 cursor-pointer shrink-0">✕</button>
           </div>
         </div>
-      </form>
-    </div>
+
+        <!-- 时间 / 出差微胶囊条 -->
+        <div class="flex flex-wrap items-center gap-1.5 pt-1">
+          <button id="m-time-pill" type="button" class="meta-pill">今天</button>
+          <button id="m-trip-pill" type="button" class="meta-pill">🧳 出差</button>
+        </div>
+
+        <!-- 时间展开小条 -->
+        <div id="m-time-pop" class="hidden inline-pop flex items-center gap-1.5">
+          <input id="m-time" type="datetime-local" required class="flex-1 h-8 px-3 text-xs rounded-full lg-control" />
+          <button id="m-time-now-btn" type="button" class="lg-btn h-8 px-2.5 rounded-full text-[11px] font-medium text-slate-600 dark:text-slate-300 cursor-pointer shrink-0">刚刚</button>
+          <button id="m-time-yest-btn" type="button" class="lg-btn h-8 px-2.5 rounded-full text-[11px] font-medium text-slate-600 dark:text-slate-300 cursor-pointer shrink-0">昨天</button>
+        </div>
+
+        <!-- 出差展开小条 -->
+        <div id="m-trip-pop" class="hidden inline-pop space-y-1.5">
+          <div id="m-trip-quick-list" class="hidden flex flex-wrap gap-1.5"></div>
+          <div id="m-trip-row" class="flex items-center gap-1.5">
+            <input id="m-trip" list="trip-datalist" placeholder="输入出差标签..." class="flex-1 h-8 px-3 text-xs rounded-full lg-control" />
+            <button id="m-reimbursed-btn" type="button" class="hidden meta-pill shrink-0">待报销</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 3. 常驻底部操作栏 -->
+      <div class="modal-footer-safe shrink-0 border-t border-black/[0.05] dark:border-white/[0.08] flex items-center justify-between gap-2">
+        <button id="m-delete-btn" type="button" class="hidden lg-btn-danger px-3.5 py-2 rounded-full text-xs font-semibold cursor-pointer">删除</button>
+        <div class="ml-auto flex items-center gap-2">
+          <button id="m-cancel-btn" type="button" class="lg-btn px-4 py-2 rounded-full text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">取消</button>
+          <button type="submit" class="gemini-btn px-6 py-2 rounded-full text-white text-xs font-semibold shadow-gemini cursor-pointer">保存</button>
+        </div>
+      </div>
+    </form>
   </div>
 
   <!-- 通用确认弹窗（替代 confirm） -->
