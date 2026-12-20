@@ -1,5 +1,5 @@
 // Personal Bill Service Worker：真离线缓存，更新需用户确认
-const CACHE_NAME = 'personal-bill-yrss-v3';
+const CACHE_NAME = 'personal-bill-yrss-v4';
 const CACHE_PREFIX = 'personal-bill-yrss-';
 const PRECACHE = [
   './',
@@ -20,7 +20,7 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) =>
       Promise.all(PRECACHE.map((url) =>
-        fetch(url + '?v=3', { cache: 'reload' }).then((res) => {
+        fetch(url + '?v=4', { cache: 'reload' }).then((res) => {
           if (!res.ok) throw new Error('precache failed: ' + url);
           return cache.put(url, res);
         })
