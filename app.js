@@ -210,13 +210,19 @@
       hour12: false
     });
 
+    const shanghaiPartsCache = new Map();
+    const PENDING_ACC = '待核对账户';
+
     function toShanghaiParts(input) {
       const d = input instanceof Date ? input : new Date(input);
-      if (Number.isNaN(d.getTime())) return null;
+      const ms = d.getTime();
+      if (Number.isNaN(ms)) return null;
+      const hit = shanghaiPartsCache.get(ms);
+      if (hit) return hit;
       const parts = {};
       shanghaiFormatter.formatToParts(d).forEach(p => { if (p.type !== 'literal') parts[p.type] = p.value; });
       const hour = parts.hour === '24' ? '00' : parts.hour;
-      return {
+      const res = {
         year: parts.year,
         month: parts.month,
         day: parts.day,
@@ -228,6 +234,9 @@
         display: `${parts.year}-${parts.month}-${parts.day} ${hour}:${parts.minute}`,
         inputLocal: `${parts.year}-${parts.month}-${parts.day}T${hour}:${parts.minute}`
       };
+      if (shanghaiPartsCache.size >= 5000) shanghaiPartsCache.clear();
+      shanghaiPartsCache.set(ms, res);
+      return res;
     }
 
     function shanghaiLocalToISO(localStr) {
@@ -291,6 +300,10 @@
 
     let categoryChart = null;
     let donutRetryTimer = null;
+    let donutLastSignature = '';
+    let modalAmountTouched = false;
+    let modalEditOrigAmount = null;
+    let drawerIgnoringNextPop = 0;
 
     function loadState() {
       let raw = null;
@@ -656,19 +669,19 @@
         }
       }
 
-      const totalAssets = fromCents(computeAccountBalances().reduce((s, b) => s + signedCentsOf(b.current), 0));
+      const totalAssets = fromCents(computeAccountBalances().filter(b => b.account !== PENDING_ACC).reduce((s, b) => s + signedCentsOf(b.current), 0));
 
       document.getElementById('kpi-today').textContent = formatMoney(todayExpense);
       document.getElementById('kpi-expense').textContent = formatMoney(periodExpense);
       document.getElementById('kpi-income').textContent = formatMoney(periodIncome);
       const netEl = document.getElementById('kpi-net');
       netEl.textContent = ui.privacyMode ? '¥****' : `${net >= 0 ? '+' : '-'}${formatMoney(Math.abs(net))}`;
-      netEl.className = `text-base sm:text-lg font-bold tracking-[-0.02em] tabular-nums mt-0.5 ${net >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`;
+      netEl.className = `text-base sm:text-lg font-bold tracking-[-0.02em] tabular-nums mt-0.5 ${ui.privacyMode ? 'text-slate-500 dark:text-slate-400' : (net >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400')}`;
       document.getElementById('kpi-transfer').textContent = formatMoney(periodTransfer);
       document.getElementById('kpi-count').textContent = `${filtered.length} 笔`;
       const momEl = document.getElementById('kpi-mom');
-      momEl.textContent = momText;
-      momEl.className = `text-base sm:text-lg font-bold tracking-[-0.02em] tabular-nums mt-0.5 truncate ${momClass}`;
+      momEl.textContent = ui.privacyMode ? '***' : momText;
+      momEl.className = `text-base sm:text-lg font-bold tracking-[-0.02em] tabular-nums mt-0.5 truncate ${ui.privacyMode ? 'text-slate-400' : momClass}`;
       document.getElementById('kpi-assets').textContent = formatMoney(totalAssets);
 
       renderOverviewBudgets(now);
@@ -727,20 +740,26 @@
         const pct = limitCents > 0 ? (usedCents / limitCents) * 100 : (usedCents > 0 ? 100 : 0);
         const over = usedCents > limitCents;
         const label = b.category === '__TOTAL__' ? '📌 月度总预算' : escapeHtml(b.category);
-        const barColor = over ? 'from-rose-500 to-rose-600' : pct > 80 ? 'from-amber-400 to-amber-500' : 'from-[#3B82F6] via-[#0EA5E9] to-[#14B8A6]';
+        const barColor = ui.privacyMode
+          ? 'from-slate-300 to-slate-400 dark:from-slate-600 dark:to-slate-500'
+          : (over ? 'from-rose-500 to-rose-600' : pct > 80 ? 'from-amber-400 to-amber-500' : 'from-[#3B82F6] via-[#0EA5E9] to-[#14B8A6]');
+        const badgeCls = ui.privacyMode
+          ? 'bg-slate-200/70 text-slate-500 dark:bg-white/[0.08] dark:text-slate-400'
+          : (over ? 'bg-rose-500/10 text-rose-600' : 'bg-sky-500/12 text-sky-700 dark:text-sky-300');
+        const statusText = ui.privacyMode ? '已隐藏' : (over ? `超支 ${formatMoney(Math.abs(remain))}` : `剩余 ${formatMoney(remain)}`);
 
         return `
           <div data-drawer-budget="${escapeHtml(b.category)}" role="button" tabindex="0" class="drawer-trigger rounded-2xl p-2 -mx-2 hover:bg-slate-100/60 dark:hover:bg-white/[0.05] space-y-1.5">
             <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
               <span class="font-semibold inline-flex items-center gap-1">${label}<span class="drawer-chevron text-[11px] text-slate-400">›</span></span>
-              <span class="tabular-nums ${over ? 'text-rose-600 dark:text-rose-400 font-semibold' : 'text-slate-500 dark:text-slate-400'}">
+              <span class="tabular-nums ${!ui.privacyMode && over ? 'text-rose-600 dark:text-rose-400 font-semibold' : 'text-slate-500 dark:text-slate-400'}">
                 ${formatMoney(used)} / ${formatMoney(limit)}
-                <span class="ml-1 px-2 py-0.5 rounded-full text-[11px] font-semibold ${over ? 'bg-rose-500/10 text-rose-600' : 'bg-sky-500/12 text-sky-700 dark:text-sky-300'}">${ui.privacyMode ? '***' : pct.toFixed(0) + '%'}</span>
-                · ${over ? `超支 ${formatMoney(Math.abs(remain))}` : `剩余 ${formatMoney(remain)}`}
+                <span class="ml-1 px-2 py-0.5 rounded-full text-[11px] font-semibold ${badgeCls}">${ui.privacyMode ? '***' : pct.toFixed(0) + '%'}</span>
+                · ${statusText}
               </span>
             </div>
             <div class="h-2 rounded-full bg-slate-200/70 dark:bg-white/[0.07] overflow-hidden">
-              <div class="h-full rounded-full bg-gradient-to-r ${barColor} transition-all duration-500" style="width:${Math.min(100, pct)}%"></div>
+              <div class="h-full rounded-full bg-gradient-to-r ${barColor} transition-all duration-500" style="width:${ui.privacyMode ? 0 : Math.min(100, pct)}%"></div>
             </div>
           </div>`;
       }).join('');
@@ -750,13 +769,16 @@
       const emptyEl = document.getElementById('donut-empty');
       const canvas = document.getElementById('category-donut-chart');
       if (donutRetryTimer) { clearTimeout(donutRetryTimer); donutRetryTimer = null; }
-      if (categoryChart) { categoryChart.destroy(); categoryChart = null; }
 
       if (catList.length === 0) {
+        if (categoryChart) { categoryChart.destroy(); categoryChart = null; }
+        donutLastSignature = '';
         emptyEl.classList.remove('hidden');
         return;
       }
       if (typeof Chart === 'undefined') {
+        if (categoryChart) { categoryChart.destroy(); categoryChart = null; }
+        donutLastSignature = '';
         emptyEl.classList.remove('hidden');
         donutRetryTimer = setTimeout(() => {
           donutRetryTimer = null;
@@ -767,12 +789,17 @@
       emptyEl.classList.add('hidden');
 
       const isDark = document.documentElement.classList.contains('dark');
+      const sig = `${isDark ? 1 : 0}|${ui.privacyMode ? 1 : 0}|${catList.map(c => `${c.category}:${ui.privacyMode ? 1 : c.amount.toFixed(2)}`).join(',')}`;
+      if (categoryChart && sig === donutLastSignature) return;
+      if (categoryChart) { categoryChart.destroy(); categoryChart = null; }
+      donutLastSignature = sig;
+
       categoryChart = new Chart(canvas, {
         type: 'doughnut',
         data: {
           labels: catList.map(c => c.category),
           datasets: [{
-            data: catList.map(c => Number(c.amount.toFixed(2))),
+            data: ui.privacyMode ? catList.map(() => 1) : catList.map(c => Number(c.amount.toFixed(2))),
             backgroundColor: catList.map((_, i) => CHART_COLORS[i % CHART_COLORS.length]),
             borderWidth: 3,
             borderRadius: 6,
@@ -792,7 +819,7 @@
               padding: 10,
               cornerRadius: 12,
               callbacks: {
-                label: (ctx) => ` ${ctx.label}: ${formatMoney(ctx.raw)}`
+                label: (ctx) => ui.privacyMode ? ` ${ctx.label}: ¥****` : ` ${ctx.label}: ${formatMoney(ctx.raw)}`
               }
             }
           },
@@ -826,7 +853,7 @@
               <span class="font-semibold tabular-nums">${formatMoney(c.amount)} <span class="text-slate-400 font-normal ml-1">${ui.privacyMode ? '***' : pct.toFixed(1) + '%'}</span></span>
             </div>
             <div class="h-1.5 rounded-full bg-slate-200/70 dark:bg-white/[0.07] overflow-hidden">
-              <div class="h-full rounded-full transition-all duration-500" style="width:${pct}%;background:${color}"></div>
+              <div class="h-full rounded-full transition-all duration-500" style="width:${ui.privacyMode ? 0 : pct}%;background:${color}"></div>
             </div>
           </button>`;
       }).join('');
@@ -927,22 +954,30 @@
       box.innerHTML = chips.map(c => `<button type="button" data-clear-chip="${c.key}" class="filter-chip" aria-label="清除筛选 ${escapeHtml(c.label)}">已按「${escapeHtml(c.label)}」筛选 ×</button>`).join('');
     }
 
-    function jumpToDetailFilter({ type = '', category = '', account = '', reimbursed = '', showAll = false, resetAll = false }) {
+    function renderDetailOnly() {
+      const filtered = state.expenses
+        .filter(e => matchTopFilter(e, ui.ovRange, ui.ovMonth, ui.ovYear))
+        .sort((a, b) => new Date(b.occurred_at) - new Date(a.occurred_at));
+      renderDetailTable(filtered);
+    }
+
+    function jumpToDetailFilter(opts = {}) {
+      const { resetAll = false, showAll = false } = opts;
       if (resetAll) {
         ui.dfType = ui.dfCategory = ui.dfAccount = ui.dfReimbursed = ui.dfKeyword = '';
         document.getElementById('df-keyword').value = '';
       } else {
-        ui.dfType = type;
-        ui.dfCategory = category;
-        ui.dfAccount = account;
-        ui.dfReimbursed = reimbursed;
+        if ('type' in opts) ui.dfType = opts.type;
+        if ('category' in opts) ui.dfCategory = opts.category;
+        if ('account' in opts) ui.dfAccount = opts.account;
+        if ('reimbursed' in opts) ui.dfReimbursed = opts.reimbursed;
       }
       document.getElementById('df-type').value = ui.dfType;
       document.getElementById('df-category').value = ui.dfCategory;
       document.getElementById('df-account').value = ui.dfAccount;
       document.getElementById('df-reimbursed').value = ui.dfReimbursed;
       if (showAll) ui.showAllRecords = true;
-      renderOverview();
+      renderDetailOnly();
       const sec = document.getElementById('ov-records-section');
       if (sec) {
         sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -1128,14 +1163,19 @@
       const list = computeAccountBalances();
       const grid = document.getElementById('balance-cards-grid');
       grid.innerHTML = list.map(b => {
+        const isPending = b.account === PENDING_ACC;
         const accent = getAccountAccent(b.account);
+        const badgeText = isPending ? '待核对中转 · 不计净资产' : (b.as_of ? '已校准' : '从 0 起算');
+        const badgeCls = isPending
+          ? 'bg-amber-500/12 text-amber-700 dark:text-amber-300'
+          : (b.as_of ? accent.badge : 'bg-slate-100 dark:bg-white/[0.06] text-slate-400');
         return `
-        <div data-drawer-account="${escapeHtml(b.account)}" role="button" tabindex="0" class="drawer-trigger apple-card relative overflow-hidden rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] shadow-apple hover:shadow-apple-hover p-5 space-y-3">
-          <div class="absolute inset-x-0 top-0 h-1 bg-gradient-to-r ${accent.bar}"></div>
+        <div data-drawer-account="${escapeHtml(b.account)}" role="button" tabindex="0" class="drawer-trigger apple-card relative overflow-hidden rounded-[22px] border ${isPending ? 'border-amber-400/35' : 'border-black/[0.05] dark:border-white/[0.08]'} shadow-apple hover:shadow-apple-hover p-5 space-y-3">
+          <div class="absolute inset-x-0 top-0 h-1 bg-gradient-to-r ${isPending ? 'from-amber-400 to-amber-500' : accent.bar}"></div>
           <div class="flex items-center justify-between gap-2">
             <span class="text-sm font-semibold truncate inline-flex items-center gap-1">${escapeHtml(b.account)}<span class="drawer-chevron text-xs text-slate-400">›</span></span>
-            <span class="text-[11px] font-medium px-2.5 py-0.5 rounded-full shrink-0 ${b.as_of ? accent.badge : 'bg-slate-100 dark:bg-white/[0.06] text-slate-400'}">
-              ${b.as_of ? '已校准' : '从 0 起算'}
+            <span class="text-[11px] font-medium px-2.5 py-0.5 rounded-full shrink-0 ${badgeCls}">
+              ${badgeText}
             </span>
           </div>
           <p class="text-2xl font-bold tracking-[-0.025em] tabular-nums ${b.current >= 0 ? 'text-slate-900 dark:text-white' : 'text-rose-600 dark:text-rose-400'}">${formatMoney(b.current)}</p>
@@ -1213,11 +1253,10 @@
       state.expenses.forEach(e => {
         const p = toShanghaiParts(e.occurred_at);
         if (!p || p.ym !== ui.calMonth) return;
-        if (!dayStats.has(p.ymd)) dayStats.set(p.ymd, { expense: 0, income: 0, items: [] });
+        if (!dayStats.has(p.ymd)) dayStats.set(p.ymd, { expense: 0, income: 0 });
         const st0 = dayStats.get(p.ymd);
         if (e.type === 'expense') st0.expense += centsOf(e.amount);
         if (e.type === 'income') st0.income += centsOf(e.amount);
-        st0.items.push(e);
       });
 
       const maxDayExpense = Math.max(1, ...Array.from(dayStats.values()).map(d => d.expense));
@@ -1416,14 +1455,15 @@
     }
 
     function batchUpdateReimburseByTrip(tripName, status) {
+      const next = JSON.parse(JSON.stringify(state));
       let n = 0;
-      state.expenses.forEach(e => {
+      next.expenses.forEach(e => {
         if (e.type === 'expense' && e.trip === tripName && e.reimbursed !== status) {
           e.reimbursed = status;
           n++;
         }
       });
-      saveState();
+      if (!commitState(next)) return;
       renderAll();
       showToast(`「${tripName}」已更新 ${n} 笔为${status ? '已报销' : '待报销'}`);
     }
@@ -1435,8 +1475,9 @@
         return;
       }
       const set = new Set(ids);
-      state.expenses.forEach(e => { if (set.has(e.id)) e.reimbursed = status; });
-      saveState();
+      const next = JSON.parse(JSON.stringify(state));
+      next.expenses.forEach(e => { if (set.has(e.id)) e.reimbursed = status; });
+      if (!commitState(next)) return;
       renderAll();
       showToast(`已将 ${ids.length} 笔更新为${status ? '已报销' : '待报销'}`);
     }
@@ -1461,8 +1502,9 @@
         bList.querySelectorAll('[data-del-budget]').forEach(btn => {
           btn.addEventListener('click', () => {
             openConfirm('确定删除这条预算吗？', () => {
-              state.budgets = state.budgets.filter(b => b.category !== btn.dataset.delBudget);
-              if (saveState()) showToast('已删除预算');
+              const next = JSON.parse(JSON.stringify(state));
+              next.budgets = next.budgets.filter(b => b.category !== btn.dataset.delBudget);
+              if (commitState(next)) showToast('已删除预算');
               renderAll();
             });
           });
@@ -1487,15 +1529,20 @@
           </div>`).join('');
         rList.querySelectorAll('[data-toggle-rec]').forEach(btn => {
           btn.addEventListener('click', () => {
-            const rule = state.recurring.find(x => x.id === btn.dataset.toggleRec);
-            if (rule) { rule.enabled = !rule.enabled; saveState(); renderSettings(); }
+            const next = JSON.parse(JSON.stringify(state));
+            const rule = next.recurring.find(x => x.id === btn.dataset.toggleRec);
+            if (rule) {
+              rule.enabled = !rule.enabled;
+              if (commitState(next)) renderSettings();
+            }
           });
         });
         rList.querySelectorAll('[data-del-rec]').forEach(btn => {
           btn.addEventListener('click', () => {
             openConfirm('确定删除这条周期规则吗？已入账的流水不受影响。', () => {
-              state.recurring = state.recurring.filter(x => x.id !== btn.dataset.delRec);
-              if (saveState()) showToast('已删除周期规则');
+              const next = JSON.parse(JSON.stringify(state));
+              next.recurring = next.recurring.filter(x => x.id !== btn.dataset.delRec);
+              if (commitState(next)) showToast('已删除周期规则');
               renderSettings();
             });
           });
@@ -1628,6 +1675,11 @@
       if (order) return `order|${e.type}|${order}`;
       return `fp|${e.occurred_at}|${e.type}|${centsOf(e.amount)}|${e.account}|${e.note || ''}`;
     }
+    function importMinuteFingerprint(e) {
+      const p = toShanghaiParts(e.occurred_at);
+      if (!p) return '';
+      return `fp_min|${p.display}|${e.type}|${centsOf(e.amount)}|${e.account}|${e.note || ''}`;
+    }
     async function handleImportFile(file) {
       if (!file) return;
       const isXlsx = /\.xlsx?$/i.test(file.name);
@@ -1693,7 +1745,12 @@
           const colOrder = findCol(/交易单号|交易订单号|订单号|^交易号$/);
 
           const next = JSON.parse(JSON.stringify(state));
-          const seen = new Set(next.expenses.map(importFingerprint));
+          const seen = new Set();
+          next.expenses.forEach(e => {
+            seen.add(importFingerprint(e));
+            const mfp = importMinuteFingerprint(e);
+            if (mfp) seen.add(mfp);
+          });
           let success = 0, skipped = 0, dup = 0, pendingTransfer = 0, partialRefund = 0;
           for (let i = headerIdx + 1; i < rows.length; i++) {
             const r = rows[i];
@@ -1781,9 +1838,14 @@
                 raw_text: orderId ? `单号:${orderId}` : ''
               };
             }
+            const cleaned = cleanExpense(rec);
+            if (!cleaned) { skipped++; continue; }
+            rec = cleaned;
             const fp = importFingerprint(rec);
-            if (seen.has(fp)) { dup++; continue; }
+            const mfp = importMinuteFingerprint(rec);
+            if (seen.has(fp) || (isNativeBackup && mfp && seen.has(mfp))) { dup++; continue; }
             seen.add(fp);
+            if (mfp) seen.add(mfp);
             if (rec.type === 'transfer' && rec.transfer_to === '待核对账户') pendingTransfer++;
             if (rec.note && rec.note.startsWith('[部分退款待核对] ')) partialRefund++;
             next.expenses.push(rec);
@@ -1909,7 +1971,6 @@
       fromEl.value = fromVal;
       toEl.value = isTransfer ? toVal : '';
 
-      const gridClass = list.length <= 3 ? 'acc-chips-grid' : 'acc-chips-wrap';
       const buildChip = (acc, role, active, disabled) => {
         const safe = escapeHtml(acc);
         const dot = getAccountDotColor(acc);
@@ -1987,7 +2048,7 @@
       box.innerHTML = trips.map(t => `<button type="button" data-quick-trip="${escapeHtml(t)}" class="meta-pill${t === cur ? ' is-active' : ''}">${escapeHtml(t)}</button>`).join('');
     }
 
-    function setModalType(type) {
+    function setModalType(type, opts = {}) {
       ui.modalType = type;
       document.querySelectorAll('.m-type-btn').forEach(btn => {
         const active = btn.dataset.mtype === type;
@@ -2004,15 +2065,17 @@
       const cats = type === 'income' ? ['收入'] : type === 'transfer' ? ['转账'] : EXPENSE_CATEGORIES;
       catSel.innerHTML = cats.map(c => `<option value="${c}">${c}</option>`).join('');
       if (catWrap) catWrap.classList.toggle('hidden', type !== 'expense');
-      renderModalCategoryGrid(cats, catSel.value || cats[0]);
+      if (!opts.skipRenders) renderModalCategoryGrid(cats, catSel.value || cats[0]);
 
       document.getElementById('m-account-label').textContent = type === 'transfer' ? '转出' : '账户';
       document.getElementById('m-transfer-to-wrap').classList.toggle('hidden', type !== 'transfer');
       const swapBtn = document.getElementById('m-transfer-swap-btn');
       if (swapBtn) swapBtn.classList.toggle('hidden', type !== 'transfer');
 
-      renderModalAccountChips(document.getElementById('m-account').value, document.getElementById('m-transfer-to').value);
-      syncModalMetaPills();
+      if (!opts.skipRenders) {
+        renderModalAccountChips(document.getElementById('m-account').value, document.getElementById('m-transfer-to').value);
+        syncModalMetaPills();
+      }
     }
 
     function renderModalCategoryGrid(cats, selectedCat) {
@@ -2063,17 +2126,29 @@
       if (tripPop) tripPop.classList.add('hidden');
       if (customAccPop) customAccPop.classList.add('hidden');
       modalCustomAccounts = [];
+      modalAmountTouched = false;
+      modalEditOrigAmount = null;
+      const amtEl = document.getElementById('m-amount');
 
       if (editId) {
         const rec = state.expenses.find(e => e.id === editId);
         if (!rec) { showToast('记录不存在，可能已被删除', 'error'); return; }
-        modalIncludePendingAcc = rec.account === '待核对账户' || rec.transfer_to === '待核对账户';
+        modalIncludePendingAcc = rec.account === PENDING_ACC || rec.transfer_to === PENDING_ACC;
+        modalEditOrigAmount = safeAmount(rec.amount);
         document.getElementById('modal-title').textContent = '编辑流水';
         document.getElementById('m-id').value = rec.id;
         document.getElementById('m-account').value = rec.account || '微信';
         document.getElementById('m-transfer-to').value = rec.transfer_to || '';
-        setModalType(rec.type);
-        document.getElementById('m-amount').value = safeAmount(rec.amount) ?? '';
+        setModalType(rec.type, { skipRenders: true });
+        if (ui.privacyMode) {
+          amtEl.value = '';
+          amtEl.required = false;
+          amtEl.placeholder = '留空保留原额';
+        } else {
+          amtEl.value = modalEditOrigAmount ?? '';
+          amtEl.required = true;
+          amtEl.placeholder = '0.00';
+        }
         const baseCats = rec.type === 'income' ? ['收入'] : rec.type === 'transfer' ? ['转账'] : EXPENSE_CATEGORIES;
         const catsForEdit = (rec.category && !baseCats.includes(rec.category)) ? [...baseCats, rec.category] : baseCats;
         renderModalCategoryGrid(catsForEdit, rec.category);
@@ -2089,8 +2164,12 @@
         document.getElementById('m-id').value = '';
         document.getElementById('m-account').value = '微信';
         document.getElementById('m-transfer-to').value = '';
-        setModalType('expense');
-        document.getElementById('m-amount').value = '';
+        setModalType('expense', { skipRenders: true });
+        amtEl.value = '';
+        amtEl.required = true;
+        amtEl.placeholder = '0.00';
+        renderModalCategoryGrid(EXPENSE_CATEGORIES, EXPENSE_CATEGORIES[0]);
+        renderModalAccountChips('微信', '');
         const now = nowShanghaiParts();
         document.getElementById('m-time').value = presetDate ? `${presetDate}T${now.hour}:${now.minute}` : now.inputLocal;
         document.getElementById('m-trip').value = '';
@@ -2100,7 +2179,7 @@
       }
       syncModalMetaPills();
       modal.classList.remove('hidden');
-      const amtEl = document.getElementById('m-amount');
+      document.body.classList.add('modal-open');
       amtEl.type = ui.privacyMode ? 'text' : 'number';
       amtEl.classList.toggle('privacy-mask', ui.privacyMode);
       if (!editId) setTimeout(() => amtEl.focus(), 50);
@@ -2108,17 +2187,19 @@
 
     function closeExpenseModal() {
       document.getElementById('expense-modal').classList.add('hidden');
+      document.body.classList.remove('modal-open');
     }
 
     function deleteExpenseWithConfirm(id) {
       openConfirm('确定要删除这条流水记录吗？', () => {
-        const before = state.expenses.length;
-        state.expenses = state.expenses.filter(e => e.id !== id);
-        if (state.expenses.length === before) {
+        const next = JSON.parse(JSON.stringify(state));
+        const before = next.expenses.length;
+        next.expenses = next.expenses.filter(e => e.id !== id);
+        if (next.expenses.length === before) {
           showToast('记录不存在', 'error');
           return;
         }
-        const ok = saveState();
+        const ok = commitState(next);
         closeExpenseModal();
         renderAll();
         if (ok) showToast('已删除记录');
@@ -2228,17 +2309,22 @@
 
       if (d.kind === 'assets') {
         const list = computeAccountBalances();
-        const totalCents = list.reduce((s, b) => s + signedCentsOf(b.current), 0);
+        const totalCents = list.filter(b => b.account !== PENDING_ACC).reduce((s, b) => s + signedCentsOf(b.current), 0);
         titleEl.textContent = '总资产余额';
-        subEl.textContent = `共 ${list.length} 个账户 · 实时汇总`;
+        subEl.textContent = `共 ${list.length} 个账户 · 实时汇总（不含待核对账户）`;
         const rowsHtml = list.map(b => {
+          const isPending = b.account === PENDING_ACC;
           const accent = getAccountAccent(b.account);
+          const badgeText = isPending ? '待核对中转 · 不计净资产' : (b.as_of ? '已校准' : '从 0 起算');
+          const badgeCls = isPending
+            ? 'bg-amber-500/12 text-amber-700 dark:text-amber-300'
+            : (b.as_of ? accent.badge : 'bg-slate-100 dark:bg-white/[0.06] text-slate-400');
           return `
-            <button type="button" data-dr-account="${escapeHtml(b.account)}" class="w-full text-left flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-white/55 dark:bg-white/[0.04] hover:bg-white/85 dark:hover:bg-white/[0.08] border border-white/75 dark:border-white/[0.08] transition active:scale-[0.99] cursor-pointer">
+            <button type="button" data-dr-account="${escapeHtml(b.account)}" class="w-full text-left flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-white/55 dark:bg-white/[0.04] hover:bg-white/85 dark:hover:bg-white/[0.08] border ${isPending ? 'border-amber-400/35' : 'border-white/75 dark:border-white/[0.08]'} transition active:scale-[0.99] cursor-pointer">
               <div class="min-w-0">
                 <div class="flex items-center gap-2">
                   <span class="text-sm font-semibold text-slate-900 dark:text-white truncate">${escapeHtml(b.account)}</span>
-                  <span class="text-[10px] font-medium px-2 py-0.5 rounded-full shrink-0 ${b.as_of ? accent.badge : 'bg-slate-100 dark:bg-white/[0.06] text-slate-400'}">${b.as_of ? '已校准' : '从 0 起算'}</span>
+                  <span class="text-[10px] font-medium px-2 py-0.5 rounded-full shrink-0 ${badgeCls}">${badgeText}</span>
                 </div>
                 <p class="text-[11px] text-slate-400 mt-0.5 truncate">基准后变动 ${b.delta >= 0 ? '+' : '-'}${formatMoney(Math.abs(b.delta))}</p>
               </div>
@@ -2273,7 +2359,19 @@
         });
         const totalC = rows.reduce((s, e) => s + centsOf(e.amount), 0);
         const totalAllTypeC = category
-          ? topFiltered.filter(e => (!type || e.type === type)).reduce((s, e) => s + centsOf(e.amount), 0)
+          ? state.expenses.filter(e => {
+              if (type && e.type !== type) return false;
+              const p = toShanghaiParts(e.occurred_at);
+              if (!p) {
+                if (ui.ovRange !== 'all') return false;
+                if (ui.ovAccount && e.account !== ui.ovAccount && e.transfer_to !== ui.ovAccount) return false;
+                return true;
+              }
+              if (ui.ovRange === 'month' && p.ym !== ui.ovMonth) return false;
+              if (ui.ovRange === 'year' && p.year !== ui.ovYear) return false;
+              if (ui.ovAccount && e.account !== ui.ovAccount && e.transfer_to !== ui.ovAccount) return false;
+              return true;
+            }).reduce((s, e) => s + centsOf(e.amount), 0)
           : 0;
         const shareText = category && totalAllTypeC > 0
           ? (ui.privacyMode ? '占比 ***' : `占本期${typeLabel} ${((totalC / totalAllTypeC) * 100).toFixed(1)}%`)
@@ -2407,7 +2505,7 @@
                   <span class="tabular-nums text-slate-500">${formatMoney(fromCents(c))} · ${ui.privacyMode ? '***' : pct.toFixed(1) + '%'}</span>
                 </div>
                 <div class="h-1.5 rounded-full bg-slate-200/70 dark:bg-white/[0.07] overflow-hidden">
-                  <div class="h-full rounded-full" style="width:${Math.min(100, pct)}%;background:${color}"></div>
+                  <div class="h-full rounded-full" style="width:${ui.privacyMode ? 0 : Math.min(100, pct)}%;background:${color}"></div>
                 </div>
               </div>`;
           }).join('');
@@ -2454,16 +2552,18 @@
         const growth = Array.from(allCats).map(cat => ({
           cat, cur: curMap.get(cat) || 0, prev: prevMap.get(cat) || 0, delta: (curMap.get(cat) || 0) - (prevMap.get(cat) || 0)
         })).filter(x => x.delta > 0).sort((a, b) => b.delta - a.delta).slice(0, 3);
-        const growthHtml = growth.length === 0
-          ? `<p class="text-xs text-slate-400 py-6 text-center">暂无较上期增长的分类</p>`
-          : growth.map(g => `
-            <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-100/60 dark:bg-white/[0.04] text-xs">
-              <div class="min-w-0">
-                <p class="font-semibold truncate">${escapeHtml(g.cat)}</p>
-                <p class="text-[11px] text-slate-400 tabular-nums mt-0.5">${formatMoney(fromCents(g.prev))} → ${formatMoney(fromCents(g.cur))}</p>
-              </div>
-              <span class="font-bold text-rose-600 dark:text-rose-400 tabular-nums shrink-0">+${formatMoney(fromCents(g.delta))}</span>
-            </div>`).join('');
+        const growthHtml = ui.privacyMode
+          ? `<p class="text-xs text-slate-400 py-6 text-center">隐私模式下已隐藏增长分类与变动额</p>`
+          : (growth.length === 0
+            ? `<p class="text-xs text-slate-400 py-6 text-center">暂无较上期增长的分类</p>`
+            : growth.map(g => `
+              <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-100/60 dark:bg-white/[0.04] text-xs">
+                <div class="min-w-0">
+                  <p class="font-semibold truncate">${escapeHtml(g.cat)}</p>
+                  <p class="text-[11px] text-slate-400 tabular-nums mt-0.5">${formatMoney(fromCents(g.prev))} → ${formatMoney(fromCents(g.cur))}</p>
+                </div>
+                <span class="font-bold text-rose-600 dark:text-rose-400 tabular-nums shrink-0">+${formatMoney(fromCents(g.delta))}</span>
+              </div>`).join(''));
         bodyEl.innerHTML = `
           <div class="grid grid-cols-2 gap-2.5">
             <div class="rounded-2xl bg-white/60 dark:bg-white/[0.05] border border-white/80 dark:border-white/[0.1] p-3.5">
@@ -2477,7 +2577,7 @@
           </div>
           <div class="rounded-2xl bg-sky-500/[0.08] border border-sky-400/25 px-4 py-3 flex items-center justify-between text-xs">
             <span class="text-slate-600 dark:text-slate-300 font-medium">环比变动</span>
-            <span class="font-bold tabular-nums ${diffC > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}">${ui.privacyMode ? '¥****' : `${diffC >= 0 ? '+' : '-'}${formatMoney(Math.abs(fromCents(diffC)))}`}（${pctText}）</span>
+            <span class="font-bold tabular-nums ${ui.privacyMode ? 'text-slate-400' : (diffC > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400')}">${ui.privacyMode ? '¥****' : `${diffC >= 0 ? '+' : '-'}${formatMoney(Math.abs(fromCents(diffC)))}`}（${pctText}）</span>
           </div>
           <div class="rounded-2xl bg-white/55 dark:bg-white/[0.04] border border-white/75 dark:border-white/[0.08] p-4 space-y-2.5">
             <p class="text-xs font-semibold text-slate-600 dark:text-slate-300">增长最快 Top 3 分类</p>
@@ -2545,8 +2645,8 @@
             <div><p class="text-[11px] text-slate-400">已用 / 限额</p><p class="font-bold tabular-nums mt-0.5">${formatMoney(fromCents(usedC))} / ${formatMoney(fromCents(limitC))}</p></div>
             <div class="text-right"><p class="text-[11px] text-slate-400">日均可用</p><p class="font-bold tabular-nums text-sky-600 dark:text-sky-300 mt-0.5">${formatMoney(daily)}</p></div>
             <div class="col-span-2 pt-2 border-t border-black/[0.05] dark:border-white/[0.08] flex items-center justify-between">
-              <span class="text-slate-500">${remainC >= 0 ? '预算剩余' : '已超支'}</span>
-              <span class="font-bold tabular-nums ${remainC >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}">${formatMoney(Math.abs(fromCents(remainC)))}</span>
+              <span class="text-slate-500">${ui.privacyMode ? '预算状态' : (remainC >= 0 ? '预算剩余' : '已超支')}</span>
+              <span class="font-bold tabular-nums ${ui.privacyMode ? 'text-slate-400' : (remainC >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400')}">${ui.privacyMode ? '已隐藏' : formatMoney(Math.abs(fromCents(remainC)))}</span>
             </div>
           </div>
           ${listHtml}
@@ -2706,6 +2806,7 @@
         drawerHistoryPushed = false;
       } else if (drawerHistoryPushed && window.history && window.history.state && window.history.state.pbDrawer) {
         drawerHistoryPushed = false;
+        drawerIgnoringNextPop += 1;
         window.history.back();
       } else {
         drawerHistoryPushed = false;
@@ -2725,6 +2826,19 @@
       if (closeBtn) closeBtn.addEventListener('click', () => closeDrawer(false));
 
       window.addEventListener('popstate', () => {
+        if (drawerIgnoringNextPop > 0) {
+          drawerIgnoringNextPop -= 1;
+          return;
+        }
+        const expenseEl = document.getElementById('expense-modal');
+        if (expenseEl && !expenseEl.classList.contains('hidden')) {
+          closeExpenseModal();
+          if (ui.drawer && window.history && window.history.pushState) {
+            window.history.pushState({ pbDrawer: true }, '');
+            drawerHistoryPushed = true;
+          }
+          return;
+        }
         if (ui.drawer) closeDrawer(true);
       });
 
@@ -2778,7 +2892,7 @@
           else if (key === 'account') { ui.dfAccount = ''; document.getElementById('df-account').value = ''; }
           else if (key === 'reimbursed') { ui.dfReimbursed = ''; document.getElementById('df-reimbursed').value = ''; }
           else if (key === 'keyword') { ui.dfKeyword = ''; document.getElementById('df-keyword').value = ''; }
-          renderOverview();
+          renderDetailOnly();
         });
       }
 
@@ -3076,10 +3190,28 @@
         if (id) deleteExpenseWithConfirm(id);
       });
 
+      document.getElementById('m-amount').addEventListener('input', () => { modalAmountTouched = true; });
+      ['copy', 'cut'].forEach(evt => {
+        document.getElementById('m-amount').addEventListener(evt, (ev) => {
+          if (ui.privacyMode) { ev.preventDefault(); showToast('隐私模式下已禁止复制金额', 'info'); }
+        });
+      });
+
       document.getElementById('expense-modal-form').addEventListener('submit', (ev) => {
         ev.preventDefault();
+        const customPop = document.getElementById('m-custom-acc-pop');
+        const customInp = document.getElementById('m-custom-acc-input');
+        if (customPop && !customPop.classList.contains('hidden') && customInp && customInp.value.trim()) {
+          applyCustomAcc();
+        }
         const id = document.getElementById('m-id').value;
-        const amount = safeAmount(document.getElementById('m-amount').value);
+        const rawAmtVal = document.getElementById('m-amount').value;
+        let amount = null;
+        if (id && ui.privacyMode && !modalAmountTouched && rawAmtVal.trim() === '' && modalEditOrigAmount !== null) {
+          amount = modalEditOrigAmount;
+        } else {
+          amount = safeAmount(rawAmtVal);
+        }
         if (amount === null || amount <= 0) {
           showToast('金额需大于 0 且在有效范围内', 'error');
           return;
@@ -3097,7 +3229,7 @@
         const occurredAt = shanghaiLocalToISO(document.getElementById('m-time').value);
         if (!validDateISO(occurredAt)) { showToast('请选择有效日期时间', 'error'); return; }
         const trip = ui.modalType === 'expense' ? document.getElementById('m-trip').value.trim() : '';
-        const record = {
+        const cleaned = cleanExpense({
           id: id || uid(),
           occurred_at: occurredAt,
           type: ui.modalType,
@@ -3109,17 +3241,20 @@
           reimbursed: trip ? document.getElementById('m-reimbursed').checked : false,
           note: document.getElementById('m-note').value.trim(),
           raw_text: ''
-        };
+        });
+        if (!cleaned) { showToast('记录字段无效，未保存', 'error'); return; }
 
+        const next = JSON.parse(JSON.stringify(state));
         if (id) {
-          const idx = state.expenses.findIndex(e => e.id === id);
+          const idx = next.expenses.findIndex(e => e.id === id);
           if (idx === -1) { showToast('要编辑的记录不存在', 'error'); return; }
-          record.raw_text = state.expenses[idx].raw_text || '';
-          state.expenses[idx] = record;
+          cleaned.raw_text = next.expenses[idx].raw_text || '';
+          next.expenses[idx] = cleaned;
         } else {
-          state.expenses.push(record);
+          next.expenses.push(cleaned);
         }
-        if (saveState()) showToast(id ? '已更新记录' : '记账成功');
+        if (!commitState(next)) return;
+        showToast(id ? '已更新记录' : '记账成功');
         closeExpenseModal();
         renderAll();
       });
@@ -3140,32 +3275,35 @@
       });
       document.getElementById('ov-month-picker').addEventListener('change', (e) => { ui.ovMonth = /^\d{4}-\d{2}$/.test(e.target.value) ? e.target.value : nowShanghaiParts().ym; e.target.value = ui.ovMonth; renderOverview(); });
       document.getElementById('ov-year-picker').addEventListener('change', (e) => { ui.ovYear = e.target.value; renderOverview(); });
-      document.getElementById('ov-category-filter').addEventListener('change', (e) => { ui.ovCategory = e.target.value; renderOverview(); });
+      document.getElementById('ov-category-filter').addEventListener('change', (e) => {
+        ui.ovCategory = e.target.value;
+        if (ui.ovCategory && ui.dfCategory && ui.dfCategory !== ui.ovCategory) {
+          ui.dfCategory = '';
+          document.getElementById('df-category').value = '';
+        }
+        renderOverview();
+      });
       document.getElementById('ov-account-filter').addEventListener('change', (e) => { ui.ovAccount = e.target.value; renderOverview(); });
       document.getElementById('goto-budget-btn').addEventListener('click', () => switchTab('settings'));
 
-      document.getElementById('df-type').addEventListener('change', (e) => { ui.dfType = e.target.value; renderOverview(); });
-      document.getElementById('df-category').addEventListener('change', (e) => { ui.dfCategory = e.target.value; renderOverview(); });
-      document.getElementById('df-account').addEventListener('change', (e) => { ui.dfAccount = e.target.value; renderOverview(); });
-      document.getElementById('df-reimbursed').addEventListener('change', (e) => { ui.dfReimbursed = e.target.value; renderOverview(); });
+      document.getElementById('df-type').addEventListener('change', (e) => { ui.dfType = e.target.value; renderDetailOnly(); });
+      document.getElementById('df-category').addEventListener('change', (e) => { ui.dfCategory = e.target.value; renderDetailOnly(); });
+      document.getElementById('df-account').addEventListener('change', (e) => { ui.dfAccount = e.target.value; renderDetailOnly(); });
+      document.getElementById('df-reimbursed').addEventListener('change', (e) => { ui.dfReimbursed = e.target.value; renderDetailOnly(); });
       let dfKeywordTimer = null;
       document.getElementById('df-keyword').addEventListener('input', (e) => {
         ui.dfKeyword = e.target.value;
         clearTimeout(dfKeywordTimer);
-        dfKeywordTimer = setTimeout(() => {
-          const filtered = state.expenses.filter(x => matchTopFilter(x, ui.ovRange, ui.ovMonth, ui.ovYear))
-            .sort((a, b) => new Date(b.occurred_at) - new Date(a.occurred_at));
-          renderDetailTable(filtered);
-        }, 150);
+        dfKeywordTimer = setTimeout(() => renderDetailOnly(), 150);
       });
       document.getElementById('reset-detail-filters-btn').addEventListener('click', () => {
         ui.dfType = ui.dfCategory = ui.dfAccount = ui.dfReimbursed = ui.dfKeyword = '';
         ['df-type', 'df-category', 'df-account', 'df-reimbursed', 'df-keyword'].forEach(id => { document.getElementById(id).value = ''; });
-        renderOverview();
+        renderDetailOnly();
       });
       document.getElementById('ov-toggle-all-btn').addEventListener('click', () => {
         ui.showAllRecords = !ui.showAllRecords;
-        renderOverview();
+        renderDetailOnly();
       });
 
       document.getElementById('cal-asof').addEventListener('input', () => { ui.calAsOfDirty = true; });
@@ -3180,11 +3318,12 @@
           ? new Date().toISOString()
           : shanghaiLocalToISO(calLocal);
         if (!account || initial_balance === null || !validDateISO(as_of)) { showToast('请填写完整校准信息', 'error'); return; }
-        const idx = state.balances.findIndex(b => b.account === account);
-        if (idx >= 0) state.balances[idx] = { account, initial_balance, as_of };
-        else state.balances.push({ account, initial_balance, as_of });
+        const next = JSON.parse(JSON.stringify(state));
+        const idx = next.balances.findIndex(b => b.account === account);
+        if (idx >= 0) next.balances[idx] = { account, initial_balance, as_of };
+        else next.balances.push({ account, initial_balance, as_of });
+        if (!commitState(next)) return;
         ui.calAsOfDirty = false;
-        saveState();
         renderAll();
         showToast(`已校准「${account}」基准余额`);
       });
@@ -3195,7 +3334,7 @@
         const delta = safeSignedAmount(document.getElementById('adj-delta').value);
         const note = document.getElementById('adj-note').value.trim() || '余额手动调整';
         if (!account || delta === null || delta === 0) { showToast('请输入非零增减金额', 'error'); return; }
-        state.expenses.push({
+        const cleaned = cleanExpense({
           id: uid(),
           occurred_at: new Date().toISOString(),
           type: delta > 0 ? 'income' : 'expense',
@@ -3208,9 +3347,12 @@
           note: `[余额调整] ${note}`,
           raw_text: ''
         });
+        if (!cleaned) { showToast('调整记录字段无效', 'error'); return; }
+        const next = JSON.parse(JSON.stringify(state));
+        next.expenses.push(cleaned);
+        if (!commitState(next)) return;
         document.getElementById('adj-delta').value = '';
         document.getElementById('adj-note').value = '';
-        saveState();
         renderAll();
         showToast(`已为「${account}」生成调整记录`);
       });
@@ -3222,7 +3364,7 @@
         const account = document.getElementById('sal-account').value.trim() || '银行卡';
         const note = document.getElementById('sal-note').value.trim() || '工资收入';
         if (amount === null || amount <= 0 || !date || !validDateISO(shanghaiLocalToISO(date + 'T12:00'))) { showToast('请填写有效工资金额和日期', 'error'); return; }
-        state.expenses.push({
+        const cleaned = cleanExpense({
           id: uid(),
           occurred_at: `${date}T10:00:00+08:00`,
           type: 'income',
@@ -3235,9 +3377,12 @@
           note,
           raw_text: ''
         });
+        if (!cleaned) { showToast('工资记录字段无效', 'error'); return; }
+        const next = JSON.parse(JSON.stringify(state));
+        next.expenses.push(cleaned);
+        if (!commitState(next)) return;
         document.getElementById('sal-amount').value = '';
         document.getElementById('sal-note').value = '';
-        saveState();
         renderAll();
         showToast('工资已入账');
       });
@@ -3283,11 +3428,12 @@
         const category = document.getElementById('budget-category').value;
         const monthly_limit = safeAmount(document.getElementById('budget-limit').value);
         if (!category || monthly_limit === null) { showToast('请填写有效预算', 'error'); return; }
-        const idx = state.budgets.findIndex(b => b.category === category);
-        if (idx >= 0) state.budgets[idx].monthly_limit = monthly_limit;
-        else state.budgets.push({ category, monthly_limit });
+        const next = JSON.parse(JSON.stringify(state));
+        const idx = next.budgets.findIndex(b => b.category === category);
+        if (idx >= 0) next.budgets[idx].monthly_limit = monthly_limit;
+        else next.budgets.push({ category, monthly_limit });
+        if (!commitState(next)) return;
         document.getElementById('budget-limit').value = '';
-        saveState();
         renderAll();
         showToast('预算已保存');
       });
@@ -3306,11 +3452,12 @@
           showToast('金额需大于 0，入账日需在 1–31 之间（小月自动取月末）', 'error');
           return;
         }
-        state.recurring.push({ id: uid(), name, type, category, amount, account, day_of_month, note, enabled: true, last_executed_month: '' });
+        const next = JSON.parse(JSON.stringify(state));
+        next.recurring.push({ id: uid(), name, type, category, amount, account, day_of_month, note, enabled: true, last_executed_month: '' });
+        if (!commitState(next)) return;
         document.getElementById('rec-name').value = '';
         document.getElementById('rec-amount').value = '';
         document.getElementById('rec-note').value = '';
-        saveState();
         renderSettings();
         showToast('已新增周期账单规则');
       });
@@ -3483,7 +3630,6 @@
         vy: -(0.35 + Math.random() * 0.95),
         vx: (Math.random() - 0.5) * 0.25,
         phase: Math.random() * Math.PI * 2,
-        speed: 0.03 + Math.random() * 0.04,
         color: palette[Math.floor(Math.random() * palette.length)]
       }));
 
@@ -3570,15 +3716,18 @@
       if ('serviceWorker' in navigator) {
         window.addEventListener('load', () => {
           navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then(reg => {
-            const promptUpdate = (worker) => {
-              openConfirm('发现新版本，点「确定」刷新升级（账单数据不受影响）。', () => worker.postMessage('SKIP_WAITING'));
+            let updateNotified = false;
+            const notifyUpdate = () => {
+              if (updateNotified) return;
+              updateNotified = true;
+              showToast('新版本已就绪，下次打开自动生效', 'info');
             };
-            if (reg.waiting && navigator.serviceWorker.controller) promptUpdate(reg.waiting);
+            if (reg.waiting && navigator.serviceWorker.controller) notifyUpdate();
             reg.addEventListener('updatefound', () => {
               const worker = reg.installing;
               if (!worker) return;
               worker.addEventListener('statechange', () => {
-                if (worker.state === 'installed' && navigator.serviceWorker.controller) promptUpdate(worker);
+                if (worker.state === 'installed' && navigator.serviceWorker.controller) notifyUpdate();
               });
             });
           }).catch(() => {});

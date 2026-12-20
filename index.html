@@ -371,7 +371,7 @@
           <h3 class="text-[15px] font-semibold">设置 / 校准基准余额</h3>
           <div class="min-w-0">
             <label class="block text-xs font-medium text-slate-500 mb-1">账户</label>
-            <input id="cal-account" list="account-datalist" required placeholder="如：微信" class="w-full px-3.5 py-2 text-xs sm:text-sm rounded-xl lg-control" />
+            <input id="cal-account" list="account-datalist" required maxlength="60" placeholder="如：微信" class="w-full px-3.5 py-2 text-xs sm:text-sm rounded-xl lg-control" />
           </div>
           <div class="min-w-0">
             <label class="block text-xs font-medium text-slate-500 mb-1">基准余额（¥）</label>
@@ -601,7 +601,7 @@
           </div>
 
           <form id="recurring-form" class="grid grid-cols-2 sm:grid-cols-3 gap-2">
-            <input id="rec-name" type="text" required placeholder="名称（如：房租）" class="w-full px-3 py-2 text-xs rounded-xl lg-control" />
+            <input id="rec-name" type="text" required maxlength="60" placeholder="名称（如：房租）" class="w-full px-3 py-2 text-xs rounded-xl lg-control" />
             <select id="rec-type" class="w-full px-3 py-2 text-xs rounded-xl lg-control">
               <option value="expense">支出</option>
               <option value="income">收入</option>
@@ -792,7 +792,7 @@
           </div>
           <div class="modal-note-divider mt-1.5 pt-2 flex items-center gap-2">
             <svg class="w-3.5 h-3.5 text-slate-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h10"/></svg>
-            <input id="m-note" type="text" placeholder="添加备注（选填）..." class="w-full text-xs bg-transparent focus:outline-none text-slate-700 dark:text-slate-200 placeholder:text-slate-400" />
+            <input id="m-note" type="text" maxlength="500" placeholder="添加备注（选填）..." class="w-full text-xs bg-transparent focus:outline-none text-slate-700 dark:text-slate-200 placeholder:text-slate-400" />
           </div>
         </div>
 
@@ -808,15 +808,15 @@
               <span id="m-account-label" class="text-[11px] font-medium text-slate-400">账户</span>
               <button id="m-transfer-swap-btn" type="button" class="hidden meta-pill" title="互换转出与转入账户">⇄ 互换</button>
             </div>
-            <div id="m-account-chips" class="acc-chips-grid"></div>
+            <div id="m-account-chips" class="acc-chips-wrap"></div>
           </div>
           <div id="m-transfer-to-wrap" class="hidden space-y-1.5">
             <span class="block text-[11px] font-medium text-slate-400">转入</span>
-            <div id="m-transfer-to-chips" class="acc-chips-grid"></div>
+            <div id="m-transfer-to-chips" class="acc-chips-wrap"></div>
           </div>
           <!-- 自定义账户内联输入框 -->
           <div id="m-custom-acc-pop" class="hidden inline-pop flex items-center gap-1.5 pt-1">
-            <input id="m-custom-acc-input" type="text" placeholder="输入自定义账户名..." class="flex-1 h-8 px-3 text-xs rounded-full lg-control" />
+            <input id="m-custom-acc-input" type="text" maxlength="60" placeholder="输入自定义账户名..." class="flex-1 h-8 px-3 text-xs rounded-full lg-control" />
             <button id="m-custom-acc-ok" type="button" class="lg-btn-sky h-8 px-3 rounded-full text-xs font-semibold cursor-pointer shrink-0">确定</button>
             <button id="m-custom-acc-cancel" type="button" class="lg-btn h-8 px-2.5 rounded-full text-xs text-slate-500 cursor-pointer shrink-0">✕</button>
           </div>
@@ -839,7 +839,7 @@
         <div id="m-trip-pop" class="hidden inline-pop space-y-1.5">
           <div id="m-trip-quick-list" class="hidden flex flex-wrap gap-1.5"></div>
           <div id="m-trip-row" class="flex items-center gap-1.5">
-            <input id="m-trip" list="trip-datalist" placeholder="输入出差标签..." class="flex-1 h-8 px-3 text-xs rounded-full lg-control" />
+            <input id="m-trip" list="trip-datalist" maxlength="60" placeholder="输入出差标签..." class="flex-1 h-8 px-3 text-xs rounded-full lg-control" />
             <button id="m-reimbursed-btn" type="button" class="hidden meta-pill shrink-0">待报销</button>
           </div>
         </div>
