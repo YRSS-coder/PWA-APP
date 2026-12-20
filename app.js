@@ -1000,12 +1000,14 @@
         return true;
       });
 
+      const isDesktop = window.matchMedia && window.matchMedia('(min-width: 768px)').matches;
       const limit = ui.showAllRecords ? rows.length : 20;
       const visible = rows.slice(0, limit);
       const tbody = document.getElementById('ov-records-tbody');
       const mobileList = document.getElementById('ov-records-mobile');
 
-      if (mobileList) {
+      if (!isDesktop && mobileList) {
+        if (tbody) tbody.innerHTML = '';
         if (visible.length === 0) {
           mobileList.innerHTML = `<div class="py-10 text-center text-xs text-slate-400">暂无符合条件的流水记录</div>`;
         } else {
@@ -1066,7 +1068,7 @@
             }).join('');
 
             return `
-              <div class="space-y-1.5">
+              <div class="record-day-group space-y-1.5">
                 <div class="flex items-center justify-between px-1 text-[11px] text-slate-400">
                   <span class="font-semibold text-slate-500 dark:text-slate-300 tabular-nums">${g.dayKey}${dayTag ? ` · ${dayTag}` : ''}</span>
                   <span class="tabular-nums">${daySummary}</span>
@@ -1076,65 +1078,40 @@
                 </div>
               </div>`;
           }).join('');
-
-          mobileList.querySelectorAll('[data-m-row-id]').forEach(rowEl => {
-            rowEl.addEventListener('click', (ev) => {
-              if (ev.target.closest('[data-m-del-id]')) return;
-              openExpenseModal(rowEl.dataset.mRowId);
-            });
-          });
-          mobileList.querySelectorAll('[data-m-del-id]').forEach(btn => {
-            btn.addEventListener('click', (ev) => {
-              ev.stopPropagation();
-              deleteExpenseWithConfirm(btn.dataset.mDelId);
-            });
-          });
         }
-      }
-
-      if (visible.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="7" class="py-10 text-center text-xs text-slate-400">暂无符合条件的流水记录</td></tr>`;
       } else {
-        tbody.innerHTML = visible.map(e => {
-          const p = toShanghaiParts(e.occurred_at);
-          const amtClass = e.type === 'expense' ? 'text-rose-600 dark:text-rose-400' : e.type === 'income' ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500';
-          const prefix = e.type === 'expense' ? '-' : e.type === 'income' ? '+' : '⇄';
-          const accText = e.type === 'transfer' ? `${escapeHtml(e.account)} → ${escapeHtml(e.transfer_to || '')}` : escapeHtml(e.account);
-          const tripBadge = e.trip
-            ? `<span class="inline-block px-2 py-0.5 rounded-full bg-sky-500/12 text-sky-700 dark:text-sky-300 text-[11px] font-medium">${escapeHtml(e.trip)}</span> ` +
-              (e.type === 'expense'
-                ? (e.reimbursed
-                    ? `<span class="inline-block px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-[11px] font-medium">已报销</span>`
-                    : `<span class="inline-block px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400 text-[11px] font-medium">待报销</span>`)
-                : '')
-            : '<span class="text-slate-300 dark:text-slate-700">—</span>';
+        if (mobileList) mobileList.innerHTML = '';
+        if (visible.length === 0) {
+          tbody.innerHTML = `<tr><td colspan="7" class="py-10 text-center text-xs text-slate-400">暂无符合条件的流水记录</td></tr>`;
+        } else {
+          tbody.innerHTML = visible.map(e => {
+            const p = toShanghaiParts(e.occurred_at);
+            const amtClass = e.type === 'expense' ? 'text-rose-600 dark:text-rose-400' : e.type === 'income' ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500';
+            const prefix = e.type === 'expense' ? '-' : e.type === 'income' ? '+' : '⇄';
+            const accText = e.type === 'transfer' ? `${escapeHtml(e.account)} → ${escapeHtml(e.transfer_to || '')}` : escapeHtml(e.account);
+            const tripBadge = e.trip
+              ? `<span class="inline-block px-2 py-0.5 rounded-full bg-sky-500/12 text-sky-700 dark:text-sky-300 text-[11px] font-medium">${escapeHtml(e.trip)}</span> ` +
+                (e.type === 'expense'
+                  ? (e.reimbursed
+                      ? `<span class="inline-block px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-[11px] font-medium">已报销</span>`
+                      : `<span class="inline-block px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400 text-[11px] font-medium">待报销</span>`)
+                  : '')
+              : '<span class="text-slate-300 dark:text-slate-700">—</span>';
 
-          return `
-            <tr data-row-id="${escapeHtml(e.id)}" class="hover:bg-slate-100/60 dark:hover:bg-white/[0.04] transition cursor-pointer">
-              <td class="py-3 pr-3 whitespace-nowrap text-xs text-slate-500 tabular-nums">${p ? p.display : ''}</td>
-              <td class="py-3 px-2 whitespace-nowrap"><span class="px-2.5 py-0.5 rounded-full bg-slate-100 dark:bg-white/[0.07] text-xs font-medium">${escapeHtml(e.category)}</span></td>
-              <td class="py-3 px-2 whitespace-nowrap text-right font-semibold tabular-nums ${amtClass}">${prefix}${formatMoney(e.amount)}</td>
-              <td class="py-3 px-2 whitespace-nowrap text-xs text-slate-600 dark:text-slate-300">${accText}</td>
-              <td class="py-3 px-2 text-xs text-slate-600 dark:text-slate-300 max-w-[180px] truncate">${escapeHtml(e.note || '—')}</td>
-              <td class="py-3 px-2 whitespace-nowrap">${tripBadge}</td>
-              <td class="py-3 pl-2 text-right whitespace-nowrap">
-                <button type="button" data-del-id="${escapeHtml(e.id)}" class="lg-btn-danger text-[11px] font-medium px-2.5 py-1 rounded-full cursor-pointer">删除</button>
-              </td>
-            </tr>`;
-        }).join('');
-
-        tbody.querySelectorAll('tr[data-row-id]').forEach(tr => {
-          tr.addEventListener('click', (ev) => {
-            if (ev.target.closest('[data-del-id]')) return;
-            openExpenseModal(tr.dataset.rowId);
-          });
-        });
-        tbody.querySelectorAll('[data-del-id]').forEach(btn => {
-          btn.addEventListener('click', (ev) => {
-            ev.stopPropagation();
-            deleteExpenseWithConfirm(btn.dataset.delId);
-          });
-        });
+            return `
+              <tr data-row-id="${escapeHtml(e.id)}" class="hover:bg-slate-100/60 dark:hover:bg-white/[0.04] transition cursor-pointer">
+                <td class="py-3 pr-3 whitespace-nowrap text-xs text-slate-500 tabular-nums">${p ? p.display : ''}</td>
+                <td class="py-3 px-2 whitespace-nowrap"><span class="px-2.5 py-0.5 rounded-full bg-slate-100 dark:bg-white/[0.07] text-xs font-medium">${escapeHtml(e.category)}</span></td>
+                <td class="py-3 px-2 whitespace-nowrap text-right font-semibold tabular-nums ${amtClass}">${prefix}${formatMoney(e.amount)}</td>
+                <td class="py-3 px-2 whitespace-nowrap text-xs text-slate-600 dark:text-slate-300">${accText}</td>
+                <td class="py-3 px-2 text-xs text-slate-600 dark:text-slate-300 max-w-[180px] truncate">${escapeHtml(e.note || '—')}</td>
+                <td class="py-3 px-2 whitespace-nowrap">${tripBadge}</td>
+                <td class="py-3 pl-2 text-right whitespace-nowrap">
+                  <button type="button" data-del-id="${escapeHtml(e.id)}" class="lg-btn-danger text-[11px] font-medium px-2.5 py-1 rounded-full cursor-pointer">删除</button>
+                </td>
+              </tr>`;
+          }).join('');
+        }
       }
 
       renderDetailFilterChips();
@@ -3053,6 +3030,29 @@
     // =========================================================================
     function bindEvents() {
       bindDrawerEvents();
+      // 流水明细容器级事件委托（配合单套 DOM 渲染）
+      const ovMobileBox = document.getElementById('ov-records-mobile');
+      if (ovMobileBox) {
+        ovMobileBox.addEventListener('click', (ev) => {
+          const delBtn = ev.target.closest('[data-m-del-id]');
+          if (delBtn) { ev.stopPropagation(); deleteExpenseWithConfirm(delBtn.dataset.mDelId); return; }
+          const rowEl = ev.target.closest('[data-m-row-id]');
+          if (rowEl) openExpenseModal(rowEl.dataset.mRowId);
+        });
+      }
+      const ovTbody = document.getElementById('ov-records-tbody');
+      if (ovTbody) {
+        ovTbody.addEventListener('click', (ev) => {
+          const delBtn = ev.target.closest('[data-del-id]');
+          if (delBtn) { ev.stopPropagation(); deleteExpenseWithConfirm(delBtn.dataset.delId); return; }
+          const tr = ev.target.closest('tr[data-row-id]');
+          if (tr) openExpenseModal(tr.dataset.rowId);
+        });
+      }
+      if (window.matchMedia) {
+        const mq = window.matchMedia('(min-width: 768px)');
+        if (mq.addEventListener) mq.addEventListener('change', () => { if (ui.activeTab === 'overview') renderDetailOnly(); });
+      }
       document.querySelectorAll('[data-tab]').forEach(btn => {
         btn.addEventListener('click', () => switchTab(btn.dataset.tab));
       });
