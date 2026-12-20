@@ -1,7 +1,7 @@
 // 开屏兜底：无论后续初始化是否出错，4 秒后强制隐藏开屏层，防卡死
     setTimeout(() => {
       const ov = document.getElementById('app-splash');
-      if (ov && !ov.classList.contains('hidden')) ov.classList.add('hidden');
+      if (ov && !ov.classList.contains('hidden')) { ov.classList.add('hidden'); ov.style.display = 'none'; }
     }, 4000);
 // =========================================================================
     // 1. 常量与 Asia/Shanghai 时区工具
@@ -2348,6 +2348,7 @@
       setTimeout(() => {
         stopSplashLoop();
         overlay.classList.add('hidden');
+        overlay.style.display = 'none';
         overlay.classList.remove('splash-exit');
       }, 540);
     }
@@ -2359,6 +2360,7 @@
 
       stopSplashLoop();
       overlay.classList.remove('hidden', 'splash-exit');
+      overlay.style.display = '';
 
       // 重新触发 CSS 弹簧与光效动画
       overlay.querySelectorAll('.splash-icon-stage, .splash-prism-ring, .splash-prism-ring-2, .splash-sheen, .splash-title-anim, .splash-sub-anim, .splash-bar-fill').forEach(el => {
@@ -2450,7 +2452,7 @@
     try { splashPlayed = sessionStorage.getItem('pb_splash_played') === '1'; sessionStorage.setItem('pb_splash_played', '1'); } catch (e) {}
     if (splashPlayed) {
       const ov = document.getElementById('app-splash');
-      if (ov) ov.classList.add('hidden');
+      if (ov) { ov.classList.add('hidden'); ov.style.display = 'none'; }
     } else {
       playSplash(1720);
     }

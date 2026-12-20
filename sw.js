@@ -1,5 +1,5 @@
 // Personal Bill Service Worker：真离线缓存，更新需用户确认
-const CACHE_NAME = 'personal-bill-yrss-v4';
+const CACHE_NAME = 'personal-bill-yrss-v5';
 const CACHE_PREFIX = 'personal-bill-yrss-';
 const PRECACHE = [
   './',
@@ -20,7 +20,7 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) =>
       Promise.all(PRECACHE.map((url) =>
-        fetch(url + '?v=4', { cache: 'reload' }).then((res) => {
+        fetch(url + '?v=5', { cache: 'reload' }).then((res) => {
           if (!res.ok) throw new Error('precache failed: ' + url);
           return cache.put(url, res);
         })
@@ -51,10 +51,16 @@ self.addEventListener('fetch', (event) => {
 
   if (req.mode === 'navigate') {
     event.respondWith(
-      caches.match('./index.html').then((cached) => cached || fetch(req))
+      fetch(req).then((res) => {
+        const copy = res.clone();
+        caches.open(CACHE_NAME).then((cache) => cache.put('./index.html', copy));
+        return res;
+      }).catch(() => caches.match('./index.html'))
     );
     return;
   }
+  // 带版本参数的预缓存请求直连网络，防旧 SW 用 ignoreSearch 喂回旧文件
+  if (url.searchParams.has('v')) return;
 
   // 静态资源：stale-while-revalidate（先缓存秒开，后台更新）
   event.respondWith(
