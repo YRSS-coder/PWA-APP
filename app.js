@@ -723,9 +723,9 @@
         const barColor = over ? 'from-rose-500 to-rose-600' : pct > 80 ? 'from-amber-400 to-amber-500' : 'from-[#3B82F6] via-[#0EA5E9] to-[#14B8A6]';
 
         return `
-          <div class="space-y-1.5">
+          <div data-drawer-budget="${escapeHtml(b.category)}" role="button" tabindex="0" class="drawer-trigger rounded-2xl p-2 -mx-2 hover:bg-slate-100/60 dark:hover:bg-white/[0.05] space-y-1.5">
             <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span class="font-semibold">${label}</span>
+              <span class="font-semibold inline-flex items-center gap-1">${label}<span class="drawer-chevron text-[11px] text-slate-400">›</span></span>
               <span class="tabular-nums ${over ? 'text-rose-600 dark:text-rose-400 font-semibold' : 'text-slate-500 dark:text-slate-400'}">
                 ${formatMoney(used)} / ${formatMoney(limit)}
                 <span class="ml-1 px-2 py-0.5 rounded-full text-[11px] font-semibold ${over ? 'bg-rose-500/10 text-rose-600' : 'bg-sky-500/12 text-sky-700 dark:text-sky-300'}">${ui.privacyMode ? '***' : pct.toFixed(0) + '%'}</span>
@@ -885,9 +885,9 @@
         return;
       }
       el.innerHTML = list.map(a => `
-        <button type="button" data-acc-sum="${escapeHtml(a.account)}" class="w-full flex items-center justify-between p-3 rounded-2xl bg-slate-100/60 dark:bg-white/[0.04] hover:bg-slate-100 dark:hover:bg-white/[0.08] transition text-left cursor-pointer">
+        <button type="button" data-drawer-account-period="${escapeHtml(a.account)}" class="drawer-trigger w-full flex items-center justify-between p-3 rounded-2xl bg-slate-100/60 dark:bg-white/[0.04] hover:bg-slate-100 dark:hover:bg-white/[0.08] text-left">
           <div>
-            <p class="text-xs sm:text-sm font-semibold">${escapeHtml(a.account)}</p>
+            <p class="text-xs sm:text-sm font-semibold inline-flex items-center gap-1">${escapeHtml(a.account)}<span class="drawer-chevron text-xs text-slate-400">›</span></p>
             <p class="text-[11px] text-slate-400 mt-0.5">${a.count} 笔流水</p>
           </div>
           <div class="text-right text-xs tabular-nums space-y-0.5">
@@ -896,20 +896,51 @@
             ${a.tinC || a.toutC ? `<p class="text-slate-400">转入 +${formatMoney(fromCents(a.tinC))} · 转出 -${formatMoney(fromCents(a.toutC))}</p>` : ''}
           </div>
         </button>`).join('');
-      el.querySelectorAll('[data-acc-sum]').forEach(btn => {
-        btn.addEventListener('click', () => jumpToDetailFilter({ account: btn.dataset.accSum }));
-      });
     }
 
-    function jumpToDetailFilter({ type = '', category = '', account = '' }) {
-      ui.dfType = type;
-      ui.dfCategory = category;
-      ui.dfAccount = account;
-      document.getElementById('df-type').value = type;
-      document.getElementById('df-category').value = category;
-      document.getElementById('df-account').value = account;
+    function highlightLanding(el) {
+      if (!el) return;
+      el.classList.remove('jump-highlight');
+      void el.offsetWidth;
+      el.classList.add('jump-highlight');
+      setTimeout(() => el.classList.remove('jump-highlight'), 860);
+    }
+
+    function renderDetailFilterChips() {
+      const box = document.getElementById('df-active-chips');
+      if (!box) return;
+      const typeMap = { expense: '仅支出', income: '仅收入', transfer: '仅转账' };
+      const reimbMap = { pending: '仅待报销', done: '仅已报销' };
+      const chips = [];
+      if (ui.dfType) chips.push({ key: 'type', label: typeMap[ui.dfType] || ui.dfType });
+      if (ui.dfCategory) chips.push({ key: 'category', label: ui.dfCategory });
+      if (ui.dfAccount) chips.push({ key: 'account', label: ui.dfAccount });
+      if (ui.dfReimbursed) chips.push({ key: 'reimbursed', label: reimbMap[ui.dfReimbursed] || ui.dfReimbursed });
+      if (ui.dfKeyword.trim()) chips.push({ key: 'keyword', label: `搜索：${ui.dfKeyword.trim()}` });
+      box.innerHTML = chips.map(c => `<button type="button" data-clear-chip="${c.key}" class="filter-chip" aria-label="清除筛选 ${escapeHtml(c.label)}">已按「${escapeHtml(c.label)}」筛选 ×</button>`).join('');
+    }
+
+    function jumpToDetailFilter({ type = '', category = '', account = '', reimbursed = '', showAll = false, resetAll = false }) {
+      if (resetAll) {
+        ui.dfType = ui.dfCategory = ui.dfAccount = ui.dfReimbursed = ui.dfKeyword = '';
+        document.getElementById('df-keyword').value = '';
+      } else {
+        ui.dfType = type;
+        ui.dfCategory = category;
+        ui.dfAccount = account;
+        ui.dfReimbursed = reimbursed;
+      }
+      document.getElementById('df-type').value = ui.dfType;
+      document.getElementById('df-category').value = ui.dfCategory;
+      document.getElementById('df-account').value = ui.dfAccount;
+      document.getElementById('df-reimbursed').value = ui.dfReimbursed;
+      if (showAll) ui.showAllRecords = true;
       renderOverview();
-      document.getElementById('ov-records-section').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      const sec = document.getElementById('ov-records-section');
+      if (sec) {
+        sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        highlightLanding(sec);
+      }
     }
 
     function renderDetailTable(topFiltered) {
@@ -1064,6 +1095,7 @@
         });
       }
 
+      renderDetailFilterChips();
       document.getElementById('ov-records-count').textContent = `显示 ${visible.length} / 共 ${rows.length} 条`;
       const toggleBtn = document.getElementById('ov-toggle-all-btn');
       if (rows.length > 20) {
@@ -1225,6 +1257,7 @@
         btn.addEventListener('click', () => {
           ui.calSelectedDay = btn.dataset.calDay;
           renderCalendar();
+          if (window.innerWidth < 640) openDrawer('day', { ymd: btn.dataset.calDay }, btn);
         });
       });
 
@@ -1311,9 +1344,9 @@
         sumTbody.innerHTML = `<tr><td colspan="6" class="py-8 text-center text-xs text-slate-400">暂无带出差标签的支出，记一笔时填写「出差标签」即可归入此处</td></tr>`;
       } else {
         sumTbody.innerHTML = tripRows.map(t => `
-          <tr class="hover:bg-slate-100/60 dark:hover:bg-white/[0.04] transition">
+          <tr data-drawer-trip="${escapeHtml(t.trip)}" role="button" tabindex="0" class="drawer-trigger hover:bg-slate-100/60 dark:hover:bg-white/[0.04]">
             <td class="py-3 pr-3 font-semibold">
-              <button type="button" data-pick-trip="${escapeHtml(t.trip)}" class="text-sky-600 dark:text-sky-300 hover:underline cursor-pointer">${escapeHtml(t.trip)}</button>
+              <span class="text-sky-600 dark:text-sky-300 inline-flex items-center gap-1">${escapeHtml(t.trip)}<span class="drawer-chevron text-xs">›</span></span>
             </td>
             <td class="py-3 px-2 text-right font-semibold tabular-nums">${formatMoney(t.total)}</td>
             <td class="py-3 px-2 text-right tabular-nums text-amber-600 dark:text-amber-400 font-semibold">${formatMoney(t.pending)}</td>
@@ -1325,18 +1358,17 @@
             </td>
           </tr>`).join('');
 
-        sumTbody.querySelectorAll('[data-pick-trip]').forEach(btn => {
-          btn.addEventListener('click', () => {
-            ui.tripFilterName = btn.dataset.pickTrip;
-            document.getElementById('trip-filter-name').value = ui.tripFilterName;
-            renderTrips();
+        sumTbody.querySelectorAll('[data-trip-all-done]').forEach(btn => {
+          btn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            batchUpdateReimburseByTrip(btn.dataset.tripAllDone, true);
           });
         });
-        sumTbody.querySelectorAll('[data-trip-all-done]').forEach(btn => {
-          btn.addEventListener('click', () => batchUpdateReimburseByTrip(btn.dataset.tripAllDone, true));
-        });
         sumTbody.querySelectorAll('[data-trip-all-undo]').forEach(btn => {
-          btn.addEventListener('click', () => batchUpdateReimburseByTrip(btn.dataset.tripAllUndo, false));
+          btn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            batchUpdateReimburseByTrip(btn.dataset.tripAllUndo, false);
+          });
         });
       }
 
@@ -2168,6 +2200,309 @@
           </div>
           ${listHtml}`;
         footEl.innerHTML = `<button type="button" data-dr-action="calibrate-account" class="gemini-btn w-full py-2.5 rounded-full text-white text-xs font-semibold cursor-pointer">校准此账户余额</button>`;
+        return;
+      }
+
+      if (d.kind === 'today') {
+        const now = nowShanghaiParts();
+        const rows = state.expenses
+          .filter(e => toShanghaiParts(e.occurred_at)?.ymd === now.ymd)
+          .sort((a, b) => new Date(b.occurred_at) - new Date(a.occurred_at));
+        const expC = rows.filter(e => e.type === 'expense').reduce((s, e) => s + centsOf(e.amount), 0);
+        const incC = rows.filter(e => e.type === 'income').reduce((s, e) => s + centsOf(e.amount), 0);
+        titleEl.textContent = '今日账单';
+        subEl.textContent = `${now.ymd} · 共 ${rows.length} 笔`;
+        const visible = rows.slice(0, d.limit);
+        const listHtml = visible.length === 0
+          ? `<p class="text-xs text-slate-400 py-10 text-center">今天还没有记账记录</p>`
+          : `<div class="rounded-2xl bg-white/55 dark:bg-white/[0.04] border border-white/75 dark:border-white/[0.08] divide-y divide-black/[0.04] dark:divide-white/[0.06] overflow-hidden">${visible.map(renderDrawerRecordRow).join('')}</div>`;
+        const moreHtml = rows.length > d.limit
+          ? `<button type="button" data-dr-action="load-more" class="lg-btn w-full py-2 rounded-full text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">加载更多（剩余 ${rows.length - d.limit} 条）</button>`
+          : '';
+        bodyEl.innerHTML = `
+          <div class="grid grid-cols-2 gap-2.5">
+            <div class="rounded-2xl bg-white/60 dark:bg-white/[0.05] border border-white/80 dark:border-white/[0.1] p-3.5">
+              <p class="text-[11px] text-slate-400">今日支出</p>
+              <p class="text-lg font-bold tabular-nums text-rose-600 dark:text-rose-400 mt-0.5">${formatMoney(fromCents(expC))}</p>
+            </div>
+            <div class="rounded-2xl bg-white/60 dark:bg-white/[0.05] border border-white/80 dark:border-white/[0.1] p-3.5">
+              <p class="text-[11px] text-slate-400">今日收入</p>
+              <p class="text-lg font-bold tabular-nums text-emerald-600 dark:text-emerald-400 mt-0.5">${formatMoney(fromCents(incC))}</p>
+            </div>
+          </div>
+          ${listHtml}
+          ${moreHtml}`;
+        footEl.innerHTML = `<button type="button" data-dr-action="add-today" class="gemini-btn w-full py-2.5 rounded-full text-white text-xs font-semibold cursor-pointer">+ 记一笔（预填今日）</button>`;
+        return;
+      }
+
+      if (d.kind === 'net') {
+        const filtered = state.expenses.filter(e => matchTopFilter(e, ui.ovRange, ui.ovMonth, ui.ovYear));
+        let expC = 0, incC = 0;
+        const catMap = new Map();
+        filtered.forEach(e => {
+          const c = centsOf(e.amount);
+          if (e.type === 'expense') {
+            expC += c;
+            const cat = typeof e.category === 'string' && e.category ? e.category : '其他';
+            catMap.set(cat, (catMap.get(cat) || 0) + c);
+          } else if (e.type === 'income') incC += c;
+        });
+        const netC = incC - expC;
+        const top3 = Array.from(catMap.entries()).sort((a, b) => b[1] - a[1]).slice(0, 3);
+        titleEl.textContent = '本期收支结余';
+        subEl.textContent = `${getDrawerPeriodLabel()}${ui.ovAccount ? ` · ${ui.ovAccount}` : ''}`;
+        const top3Html = top3.length === 0
+          ? `<p class="text-xs text-slate-400 py-6 text-center">本期暂无支出分类</p>`
+          : top3.map(([cat, c], idx) => {
+            const pct = expC > 0 ? (c / expC) * 100 : 0;
+            const color = CHART_COLORS[idx % CHART_COLORS.length];
+            return `
+              <div class="space-y-1.5">
+                <div class="flex items-center justify-between text-xs">
+                  <span class="font-semibold">${escapeHtml(cat)}</span>
+                  <span class="tabular-nums text-slate-500">${formatMoney(fromCents(c))} · ${ui.privacyMode ? '***' : pct.toFixed(1) + '%'}</span>
+                </div>
+                <div class="h-1.5 rounded-full bg-slate-200/70 dark:bg-white/[0.07] overflow-hidden">
+                  <div class="h-full rounded-full" style="width:${Math.min(100, pct)}%;background:${color}"></div>
+                </div>
+              </div>`;
+          }).join('');
+        bodyEl.innerHTML = `
+          <div class="rounded-2xl bg-white/60 dark:bg-white/[0.05] border border-white/80 dark:border-white/[0.1] p-4 space-y-3">
+            <div class="flex items-baseline justify-between gap-2">
+              <span class="text-xs text-slate-500">收支结余</span>
+              <span class="text-xl font-bold tabular-nums ${netC >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}">${ui.privacyMode ? '¥****' : `${netC >= 0 ? '+' : '-'}${formatMoney(Math.abs(fromCents(netC)))}`}</span>
+            </div>
+            <div class="grid grid-cols-2 gap-2 pt-2 border-t border-black/[0.05] dark:border-white/[0.08] text-xs">
+              <div><p class="text-[11px] text-slate-400">本期收入</p><p class="font-semibold tabular-nums text-emerald-600 dark:text-emerald-400 mt-0.5">${formatMoney(fromCents(incC))}</p></div>
+              <div class="text-right"><p class="text-[11px] text-slate-400">本期支出</p><p class="font-semibold tabular-nums text-rose-600 dark:text-rose-400 mt-0.5">${formatMoney(fromCents(expC))}</p></div>
+            </div>
+          </div>
+          <div class="rounded-2xl bg-white/55 dark:bg-white/[0.04] border border-white/75 dark:border-white/[0.08] p-4 space-y-3">
+            <p class="text-xs font-semibold text-slate-600 dark:text-slate-300">Top 3 支出分类占比</p>
+            ${top3Html}
+          </div>`;
+        footEl.innerHTML = `<button type="button" data-dr-action="goto-detail" class="gemini-btn w-full py-2.5 rounded-full text-white text-xs font-semibold cursor-pointer">在流水明细中查看全部 →</button>`;
+        return;
+      }
+
+      if (d.kind === 'mom') {
+        const prevKey = getPreviousPeriod(ui.ovRange, ui.ovMonth, ui.ovYear);
+        const curLabel = getDrawerPeriodLabel();
+        titleEl.textContent = '支出环比对比';
+        subEl.textContent = prevKey ? `${prevKey} vs ${curLabel}` : '「全部」范围无上期对比';
+        if (!prevKey) {
+          bodyEl.innerHTML = `<p class="text-xs text-slate-400 py-10 text-center">当前为「全部」时间范围，请切换至按月或按年查看环比对比。</p>`;
+          footEl.innerHTML = `<button type="button" data-dr-action="close" class="lg-btn w-full py-2.5 rounded-full text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">关闭</button>`;
+          return;
+        }
+        const curExp = state.expenses.filter(e => e.type === 'expense' && matchTopFilter(e, ui.ovRange, ui.ovMonth, ui.ovYear));
+        const prevExp = state.expenses.filter(e => e.type === 'expense' && matchTopFilter(e, ui.ovRange, prevKey, prevKey));
+        const curC = curExp.reduce((s, e) => s + centsOf(e.amount), 0);
+        const prevC = prevExp.reduce((s, e) => s + centsOf(e.amount), 0);
+        const diffC = curC - prevC;
+        const pctText = prevC > 0 ? (ui.privacyMode ? '***' : `${diffC >= 0 ? '+' : ''}${((diffC / prevC) * 100).toFixed(1)}%`) : '—';
+        const curMap = new Map();
+        const prevMap = new Map();
+        curExp.forEach(e => { const c = e.category || '其他'; curMap.set(c, (curMap.get(c) || 0) + centsOf(e.amount)); });
+        prevExp.forEach(e => { const c = e.category || '其他'; prevMap.set(c, (prevMap.get(c) || 0) + centsOf(e.amount)); });
+        const allCats = new Set([...curMap.keys(), ...prevMap.keys()]);
+        const growth = Array.from(allCats).map(cat => ({
+          cat, cur: curMap.get(cat) || 0, prev: prevMap.get(cat) || 0, delta: (curMap.get(cat) || 0) - (prevMap.get(cat) || 0)
+        })).filter(x => x.delta > 0).sort((a, b) => b.delta - a.delta).slice(0, 3);
+        const growthHtml = growth.length === 0
+          ? `<p class="text-xs text-slate-400 py-6 text-center">暂无较上期增长的分类</p>`
+          : growth.map(g => `
+            <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-100/60 dark:bg-white/[0.04] text-xs">
+              <div class="min-w-0">
+                <p class="font-semibold truncate">${escapeHtml(g.cat)}</p>
+                <p class="text-[11px] text-slate-400 tabular-nums mt-0.5">${formatMoney(fromCents(g.prev))} → ${formatMoney(fromCents(g.cur))}</p>
+              </div>
+              <span class="font-bold text-rose-600 dark:text-rose-400 tabular-nums shrink-0">+${formatMoney(fromCents(g.delta))}</span>
+            </div>`).join('');
+        bodyEl.innerHTML = `
+          <div class="grid grid-cols-2 gap-2.5">
+            <div class="rounded-2xl bg-white/60 dark:bg-white/[0.05] border border-white/80 dark:border-white/[0.1] p-3.5">
+              <p class="text-[11px] text-slate-400">上期（${escapeHtml(prevKey)}）</p>
+              <p class="text-base font-bold tabular-nums mt-1">${formatMoney(fromCents(prevC))}</p>
+            </div>
+            <div class="rounded-2xl bg-white/60 dark:bg-white/[0.05] border border-white/80 dark:border-white/[0.1] p-3.5">
+              <p class="text-[11px] text-slate-400">本期（${escapeHtml(curLabel)}）</p>
+              <p class="text-base font-bold tabular-nums mt-1">${formatMoney(fromCents(curC))}</p>
+            </div>
+          </div>
+          <div class="rounded-2xl bg-sky-500/[0.08] border border-sky-400/25 px-4 py-3 flex items-center justify-between text-xs">
+            <span class="text-slate-600 dark:text-slate-300 font-medium">环比变动</span>
+            <span class="font-bold tabular-nums ${diffC > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}">${ui.privacyMode ? '¥****' : `${diffC >= 0 ? '+' : '-'}${formatMoney(Math.abs(fromCents(diffC)))}`}（${pctText}）</span>
+          </div>
+          <div class="rounded-2xl bg-white/55 dark:bg-white/[0.04] border border-white/75 dark:border-white/[0.08] p-4 space-y-2.5">
+            <p class="text-xs font-semibold text-slate-600 dark:text-slate-300">增长最快 Top 3 分类</p>
+            ${growthHtml}
+          </div>`;
+        footEl.innerHTML = `<button type="button" data-dr-action="close" class="lg-btn w-full py-2.5 rounded-full text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">关闭</button>`;
+        return;
+      }
+
+      if (d.kind === 'daily-allowance') {
+        const now = nowShanghaiParts();
+        const totalBudget = state.budgets.find(b => b.category === '__TOTAL__');
+        const monthExpenses = state.expenses.filter(e => e.type === 'expense' && toShanghaiParts(e.occurred_at)?.ym === now.ym);
+        const usedC = monthExpenses.reduce((s, e) => s + centsOf(e.amount), 0);
+        const todayC = monthExpenses.filter(e => toShanghaiParts(e.occurred_at)?.ymd === now.ymd).reduce((s, e) => s + centsOf(e.amount), 0);
+        const limitC = totalBudget ? centsOf(totalBudget.monthly_limit) : 0;
+        const remainC = limitC - usedC;
+        const daysInMonth = new Date(Number(now.year), Number(now.month), 0).getDate();
+        const remainDays = Math.max(1, daysInMonth - Number(now.day) + 1);
+        const daily = Math.max(0, fromCents(remainC) / remainDays);
+        const top5 = [...monthExpenses].sort((a, b) => centsOf(b.amount) - centsOf(a.amount)).slice(0, 5);
+        titleEl.textContent = '每日可用额度';
+        subEl.textContent = `${now.ym} · 剩余 ${remainDays} 天`;
+        const listHtml = top5.length === 0
+          ? `<p class="text-xs text-slate-400 py-8 text-center">本月暂无支出</p>`
+          : `<div class="rounded-2xl bg-white/55 dark:bg-white/[0.04] border border-white/75 dark:border-white/[0.08] divide-y divide-black/[0.04] dark:divide-white/[0.06] overflow-hidden">${top5.map(renderDrawerRecordRow).join('')}</div>`;
+        bodyEl.innerHTML = `
+          <div class="rounded-2xl bg-white/60 dark:bg-white/[0.05] border border-white/80 dark:border-white/[0.1] p-4 grid grid-cols-2 gap-3 text-xs">
+            <div><p class="text-[11px] text-slate-400">月度总预算</p><p class="font-bold tabular-nums mt-0.5">${formatMoney(fromCents(limitC))}</p></div>
+            <div class="text-right"><p class="text-[11px] text-slate-400">每日可用</p><p class="font-bold tabular-nums text-sky-600 dark:text-sky-300 mt-0.5">${formatMoney(daily)}</p></div>
+            <div><p class="text-[11px] text-slate-400">今日已花</p><p class="font-semibold tabular-nums text-rose-600 dark:text-rose-400 mt-0.5">${formatMoney(fromCents(todayC))}</p></div>
+            <div class="text-right"><p class="text-[11px] text-slate-400">预算剩余</p><p class="font-semibold tabular-nums ${remainC >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'} mt-0.5">${formatMoney(fromCents(remainC))}</p></div>
+          </div>
+          <p class="text-xs font-semibold text-slate-600 dark:text-slate-300 pt-1">本月前 5 大额支出</p>
+          ${listHtml}`;
+        footEl.innerHTML = `<button type="button" data-dr-action="goto-settings" class="gemini-btn w-full py-2.5 rounded-full text-white text-xs font-semibold cursor-pointer">管理预算 →</button>`;
+        return;
+      }
+
+      if (d.kind === 'budget') {
+        const now = nowShanghaiParts();
+        const cat = d.payload.category || '__TOTAL__';
+        const isTotal = cat === '__TOTAL__';
+        const budget = state.budgets.find(b => b.category === cat);
+        const rows = state.expenses
+          .filter(e => e.type === 'expense' && toShanghaiParts(e.occurred_at)?.ym === now.ym && (isTotal || e.category === cat))
+          .sort((a, b) => new Date(b.occurred_at) - new Date(a.occurred_at));
+        const usedC = rows.reduce((s, e) => s + centsOf(e.amount), 0);
+        const limitC = budget ? centsOf(budget.monthly_limit) : 0;
+        const remainC = limitC - usedC;
+        const daysInMonth = new Date(Number(now.year), Number(now.month), 0).getDate();
+        const remainDays = Math.max(1, daysInMonth - Number(now.day) + 1);
+        const daily = Math.max(0, fromCents(remainC) / remainDays);
+        titleEl.textContent = isTotal ? '月度总预算明细' : `${cat} · 预算明细`;
+        subEl.textContent = `${now.ym} · 剩余 ${remainDays} 天 · 共 ${rows.length} 笔`;
+        const visible = rows.slice(0, d.limit);
+        const listHtml = visible.length === 0
+          ? `<p class="text-xs text-slate-400 py-8 text-center">本月暂无该项支出</p>`
+          : `<div class="rounded-2xl bg-white/55 dark:bg-white/[0.04] border border-white/75 dark:border-white/[0.08] divide-y divide-black/[0.04] dark:divide-white/[0.06] overflow-hidden">${visible.map(renderDrawerRecordRow).join('')}</div>`;
+        const moreHtml = rows.length > d.limit
+          ? `<button type="button" data-dr-action="load-more" class="lg-btn w-full py-2 rounded-full text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">加载更多（剩余 ${rows.length - d.limit} 条）</button>`
+          : '';
+        bodyEl.innerHTML = `
+          <div class="rounded-2xl bg-white/60 dark:bg-white/[0.05] border border-white/80 dark:border-white/[0.1] p-4 grid grid-cols-2 gap-3 text-xs">
+            <div><p class="text-[11px] text-slate-400">已用 / 限额</p><p class="font-bold tabular-nums mt-0.5">${formatMoney(fromCents(usedC))} / ${formatMoney(fromCents(limitC))}</p></div>
+            <div class="text-right"><p class="text-[11px] text-slate-400">日均可用</p><p class="font-bold tabular-nums text-sky-600 dark:text-sky-300 mt-0.5">${formatMoney(daily)}</p></div>
+            <div class="col-span-2 pt-2 border-t border-black/[0.05] dark:border-white/[0.08] flex items-center justify-between">
+              <span class="text-slate-500">${remainC >= 0 ? '预算剩余' : '已超支'}</span>
+              <span class="font-bold tabular-nums ${remainC >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}">${formatMoney(Math.abs(fromCents(remainC)))}</span>
+            </div>
+          </div>
+          ${listHtml}
+          ${moreHtml}`;
+        footEl.innerHTML = `<button type="button" data-dr-action="goto-settings" class="gemini-btn w-full py-2.5 rounded-full text-white text-xs font-semibold cursor-pointer">管理预算 →</button>`;
+        return;
+      }
+
+      if (d.kind === 'account-period') {
+        const acc = d.payload.account || '';
+        const balInfo = computeAccountBalances().find(b => b.account === acc) || { current: 0 };
+        const rows = state.expenses
+          .filter(e => matchTopFilter(e, ui.ovRange, ui.ovMonth, ui.ovYear) && (e.account === acc || e.transfer_to === acc))
+          .sort((a, b) => new Date(b.occurred_at) - new Date(a.occurred_at));
+        let expC = 0, incC = 0, tinC = 0, toutC = 0;
+        rows.forEach(e => {
+          const c = centsOf(e.amount);
+          if (e.type === 'expense' && e.account === acc) expC += c;
+          else if (e.type === 'income' && e.account === acc) incC += c;
+          else if (e.type === 'transfer') {
+            if (e.account === acc) toutC += c;
+            if (e.transfer_to === acc) tinC += c;
+          }
+        });
+        titleEl.textContent = `${acc} · 本期收支`;
+        subEl.textContent = `${getDrawerPeriodLabel()} · 共 ${rows.length} 笔`;
+        const visible = rows.slice(0, d.limit);
+        const listHtml = visible.length === 0
+          ? `<p class="text-xs text-slate-400 py-8 text-center">本期该账户暂无流水</p>`
+          : `<div class="rounded-2xl bg-white/55 dark:bg-white/[0.04] border border-white/75 dark:border-white/[0.08] divide-y divide-black/[0.04] dark:divide-white/[0.06] overflow-hidden">${visible.map(renderDrawerRecordRow).join('')}</div>`;
+        const moreHtml = rows.length > d.limit
+          ? `<button type="button" data-dr-action="load-more" class="lg-btn w-full py-2 rounded-full text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">加载更多（剩余 ${rows.length - d.limit} 条）</button>`
+          : '';
+        bodyEl.innerHTML = `
+          <div class="rounded-2xl bg-white/60 dark:bg-white/[0.05] border border-white/80 dark:border-white/[0.1] p-4 space-y-2.5 text-xs">
+            <div class="flex items-baseline justify-between"><span class="text-slate-500">当前余额</span><span class="text-lg font-bold tabular-nums">${formatMoney(balInfo.current)}</span></div>
+            <div class="grid grid-cols-2 gap-2 pt-2 border-t border-black/[0.05] dark:border-white/[0.08]">
+              <div><p class="text-[11px] text-slate-400">本期支出</p><p class="font-semibold text-rose-600 dark:text-rose-400 tabular-nums mt-0.5">-${formatMoney(fromCents(expC))}</p></div>
+              <div class="text-right"><p class="text-[11px] text-slate-400">本期收入</p><p class="font-semibold text-emerald-600 dark:text-emerald-400 tabular-nums mt-0.5">+${formatMoney(fromCents(incC))}</p></div>
+              ${(tinC || toutC) ? `<div class="col-span-2 text-[11px] text-slate-400 tabular-nums">转入 +${formatMoney(fromCents(tinC))} · 转出 -${formatMoney(fromCents(toutC))}</div>` : ''}
+            </div>
+          </div>
+          ${listHtml}
+          ${moreHtml}`;
+        footEl.innerHTML = `<button type="button" data-dr-action="calibrate-account" class="gemini-btn w-full py-2.5 rounded-full text-white text-xs font-semibold cursor-pointer">去账户余额页校准</button>`;
+        return;
+      }
+
+      if (d.kind === 'day') {
+        const ymd = d.payload.ymd || nowShanghaiParts().ymd;
+        const rows = state.expenses
+          .filter(e => toShanghaiParts(e.occurred_at)?.ymd === ymd)
+          .sort((a, b) => new Date(b.occurred_at) - new Date(a.occurred_at));
+        const expC = rows.filter(e => e.type === 'expense').reduce((s, e) => s + centsOf(e.amount), 0);
+        const incC = rows.filter(e => e.type === 'income').reduce((s, e) => s + centsOf(e.amount), 0);
+        titleEl.textContent = `${ymd} 账单`;
+        subEl.textContent = `共 ${rows.length} 笔 · 支 ${formatMoney(fromCents(expC))} · 收 ${formatMoney(fromCents(incC))}`;
+        const visible = rows.slice(0, d.limit);
+        const listHtml = visible.length === 0
+          ? `<p class="text-xs text-slate-400 py-10 text-center">这一天还没有记账记录</p>`
+          : `<div class="rounded-2xl bg-white/55 dark:bg-white/[0.04] border border-white/75 dark:border-white/[0.08] divide-y divide-black/[0.04] dark:divide-white/[0.06] overflow-hidden">${visible.map(renderDrawerRecordRow).join('')}</div>`;
+        const moreHtml = rows.length > d.limit
+          ? `<button type="button" data-dr-action="load-more" class="lg-btn w-full py-2 rounded-full text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">加载更多（剩余 ${rows.length - d.limit} 条）</button>`
+          : '';
+        bodyEl.innerHTML = `${listHtml}${moreHtml}`;
+        footEl.innerHTML = `<button type="button" data-dr-action="add-day" class="gemini-btn w-full py-2.5 rounded-full text-white text-xs font-semibold cursor-pointer">+ 补记当日</button>`;
+        return;
+      }
+
+      if (d.kind === 'trip') {
+        const trip = d.payload.trip || '';
+        const rows = state.expenses
+          .filter(e => e.type === 'expense' && typeof e.trip === 'string' && e.trip.trim() === trip)
+          .sort((a, b) => new Date(b.occurred_at) - new Date(a.occurred_at));
+        const totalC = rows.reduce((s, e) => s + centsOf(e.amount), 0);
+        const doneC = rows.filter(e => e.reimbursed).reduce((s, e) => s + centsOf(e.amount), 0);
+        const pendingC = totalC - doneC;
+        titleEl.textContent = trip;
+        subEl.textContent = `出差报销明细 · 共 ${rows.length} 笔`;
+        const visible = rows.slice(0, d.limit);
+        const listHtml = visible.length === 0
+          ? `<p class="text-xs text-slate-400 py-10 text-center">暂无该出差支出</p>`
+          : `<div class="rounded-2xl bg-white/55 dark:bg-white/[0.04] border border-white/75 dark:border-white/[0.08] divide-y divide-black/[0.04] dark:divide-white/[0.06] overflow-hidden">${visible.map(renderDrawerRecordRow).join('')}</div>`;
+        const moreHtml = rows.length > d.limit
+          ? `<button type="button" data-dr-action="load-more" class="lg-btn w-full py-2 rounded-full text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">加载更多（剩余 ${rows.length - d.limit} 条）</button>`
+          : '';
+        bodyEl.innerHTML = `
+          <div class="grid grid-cols-3 gap-2 text-center text-xs">
+            <div class="rounded-2xl bg-white/60 dark:bg-white/[0.05] border border-white/80 dark:border-white/[0.1] p-3"><p class="text-[10px] text-slate-400">总支出</p><p class="font-bold text-rose-600 dark:text-rose-400 tabular-nums mt-0.5">${formatMoney(fromCents(totalC))}</p></div>
+            <div class="rounded-2xl bg-white/60 dark:bg-white/[0.05] border border-amber-400/25 p-3"><p class="text-[10px] text-amber-600 dark:text-amber-300">待报销</p><p class="font-bold text-amber-600 dark:text-amber-400 tabular-nums mt-0.5">${formatMoney(fromCents(pendingC))}</p></div>
+            <div class="rounded-2xl bg-white/60 dark:bg-white/[0.05] border border-emerald-400/25 p-3"><p class="text-[10px] text-emerald-600 dark:text-emerald-300">已报销</p><p class="font-bold text-emerald-600 dark:text-emerald-400 tabular-nums mt-0.5">${formatMoney(fromCents(doneC))}</p></div>
+          </div>
+          ${listHtml}
+          ${moreHtml}`;
+        footEl.innerHTML = `
+          <div class="grid grid-cols-2 gap-2">
+            <button type="button" data-dr-action="trip-all-done" class="gemini-btn py-2.5 rounded-full text-white text-xs font-semibold cursor-pointer">全部已报销</button>
+            <button type="button" data-dr-action="trip-all-undo" class="lg-btn py-2.5 rounded-full text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">全部取消</button>
+          </div>`;
       }
     }
 
@@ -2250,20 +2585,94 @@
         if (ui.drawer) closeDrawer(true);
       });
 
-      // 首页静态卡片点击/键盘委托
-      const handleTrigger = (el) => {
+      // 首页静态卡片点击/键盘统一分发（抽屉 + 跳转）
+      const handleDrawerTrigger = (el) => {
         const key = el.dataset.drawer;
         if (key === 'assets') openDrawer('assets', {}, el);
         else if (key === 'records-expense') openDrawer('records', { type: 'expense' }, el);
         else if (key === 'records-income') openDrawer('records', { type: 'income' }, el);
         else if (key === 'records-transfer') openDrawer('records', { type: 'transfer' }, el);
+        else if (key === 'today') openDrawer('today', {}, el);
+        else if (key === 'net') openDrawer('net', {}, el);
+        else if (key === 'mom') openDrawer('mom', {}, el);
+        else if (key === 'daily-allowance') openDrawer('daily-allowance', {}, el);
       };
       document.querySelectorAll('[data-drawer]').forEach(el => {
-        el.addEventListener('click', () => handleTrigger(el));
+        el.addEventListener('click', (ev) => { ev.stopPropagation(); handleDrawerTrigger(el); });
         el.addEventListener('keydown', (ev) => {
-          if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); handleTrigger(el); }
+          if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); ev.stopPropagation(); handleDrawerTrigger(el); }
         });
       });
+
+      const handleJumpTrigger = (el) => {
+        const key = el.dataset.jump;
+        if (key === 'records-all') {
+          jumpToDetailFilter({ resetAll: true, showAll: true });
+        } else if (key === 'trip-status-all' || key === 'trip-status-pending' || key === 'trip-status-done') {
+          ui.tripFilterStatus = key === 'trip-status-pending' ? 'pending' : key === 'trip-status-done' ? 'done' : '';
+          document.getElementById('trip-filter-status').value = ui.tripFilterStatus;
+          renderTrips();
+          const card = document.getElementById('trip-detail-card');
+          if (card) { card.scrollIntoView({ behavior: 'smooth', block: 'start' }); highlightLanding(card); }
+        }
+      };
+      document.querySelectorAll('[data-jump]').forEach(el => {
+        el.addEventListener('click', (ev) => { ev.stopPropagation(); handleJumpTrigger(el); });
+        el.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); ev.stopPropagation(); handleJumpTrigger(el); }
+        });
+      });
+
+      // 筛选胶囊点击清除单项筛选
+      const chipsBox = document.getElementById('df-active-chips');
+      if (chipsBox) {
+        chipsBox.addEventListener('click', (ev) => {
+          const chip = ev.target.closest('[data-clear-chip]');
+          if (!chip) return;
+          const key = chip.dataset.clearChip;
+          if (key === 'type') { ui.dfType = ''; document.getElementById('df-type').value = ''; }
+          else if (key === 'category') { ui.dfCategory = ''; document.getElementById('df-category').value = ''; }
+          else if (key === 'account') { ui.dfAccount = ''; document.getElementById('df-account').value = ''; }
+          else if (key === 'reimbursed') { ui.dfReimbursed = ''; document.getElementById('df-reimbursed').value = ''; }
+          else if (key === 'keyword') { ui.dfKeyword = ''; document.getElementById('df-keyword').value = ''; }
+          renderOverview();
+        });
+      }
+
+      // 动态列表卡片事件委托：预算条 / 账户收支概览 / 出差汇总行
+      const budgetList = document.getElementById('ov-budget-list');
+      if (budgetList) {
+        budgetList.addEventListener('click', (ev) => {
+          const row = ev.target.closest('[data-drawer-budget]');
+          if (row) openDrawer('budget', { category: row.dataset.drawerBudget }, row);
+        });
+        budgetList.addEventListener('keydown', (ev) => {
+          if (ev.key !== 'Enter' && ev.key !== ' ') return;
+          const row = ev.target.closest('[data-drawer-budget]');
+          if (row) { ev.preventDefault(); openDrawer('budget', { category: row.dataset.drawerBudget }, row); }
+        });
+      }
+      const accSumBox = document.getElementById('ov-account-summary');
+      if (accSumBox) {
+        accSumBox.addEventListener('click', (ev) => {
+          const card = ev.target.closest('[data-drawer-account-period]');
+          if (card) openDrawer('account-period', { account: card.dataset.drawerAccountPeriod }, card);
+        });
+      }
+      const tripSumTbody = document.getElementById('trip-summary-tbody');
+      if (tripSumTbody) {
+        tripSumTbody.addEventListener('click', (ev) => {
+          if (ev.target.closest('button')) return;
+          const tr = ev.target.closest('[data-drawer-trip]');
+          if (tr) openDrawer('trip', { trip: tr.dataset.drawerTrip }, tr);
+        });
+        tripSumTbody.addEventListener('keydown', (ev) => {
+          if (ev.key !== 'Enter' && ev.key !== ' ') return;
+          if (ev.target.closest('button')) return;
+          const tr = ev.target.closest('[data-drawer-trip]');
+          if (tr) { ev.preventDefault(); openDrawer('trip', { trip: tr.dataset.drawerTrip }, tr); }
+        });
+      }
 
       // 账户余额卡片事件委托
       const balGrid = document.getElementById('balance-cards-grid');
@@ -2310,12 +2719,27 @@
         if (!actBtn || !ui.drawer) return;
         const act = actBtn.dataset.drAction;
         const payload = ui.drawer.payload || {};
-        if (act === 'goto-balances') {
+        if (act === 'close') {
+          closeDrawer(false);
+        } else if (act === 'goto-balances') {
           closeDrawer(false);
           switchTab('balances');
+        } else if (act === 'goto-settings') {
+          closeDrawer(false);
+          switchTab('settings');
         } else if (act === 'goto-detail') {
           closeDrawer(false);
           jumpToDetailFilter({ type: payload.type || '', category: payload.category || '' });
+        } else if (act === 'add-today') {
+          openExpenseModal(null, nowShanghaiParts().ymd);
+        } else if (act === 'add-day') {
+          openExpenseModal(null, payload.ymd || nowShanghaiParts().ymd);
+        } else if (act === 'trip-all-done' || act === 'trip-all-undo') {
+          const tripName = payload.trip || '';
+          const status = act === 'trip-all-done';
+          openConfirm(`确定将「${tripName}」下全部支出标记为${status ? '已报销' : '待报销'}吗？`, () => {
+            batchUpdateReimburseByTrip(tripName, status);
+          });
         } else if (act === 'calibrate-account') {
           const acc = payload.account || '';
           closeDrawer(false);

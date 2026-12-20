@@ -23,3 +23,12 @@ body.drawer-open{overflow:hidden}
 .drawer-trigger:active{transform:scale(.985)}
 .drawer-chevron{opacity:.65;transition:transform 180ms cubic-bezier(.22,1,.36,1),opacity 180ms ease}
 @media (prefers-reduced-motion:reduce){.drawer-mask,.drawer-mask.is-open,.drawer-panel,.drawer-panel.is-open{transition:opacity 120ms ease!important;transform:none!important}.drawer-trigger,.drawer-chevron{transition:none!important}}
+/* ==================== 第二期：落点高亮与筛选胶囊 ==================== */
+@keyframes jumpPulse{0%{box-shadow:0 0 0 0 rgba(14,165,233,.48),0 0 0 1px rgba(14,165,233,.55)}45%{box-shadow:0 0 0 6px rgba(14,165,233,.20),0 0 0 2px rgba(56,189,248,.65)}100%{box-shadow:0 0 0 12px rgba(14,165,233,0),0 0 0 0 rgba(14,165,233,0)}}
+.jump-highlight{animation:jumpPulse 800ms cubic-bezier(.22,1,.36,1) 1}
+.filter-chip{display:inline-flex;align-items:center;gap:4px;padding:2px 9px;border-radius:9999px;font-size:11px;font-weight:600;line-height:1.4;background:rgba(14,165,233,.12);color:#0369a1;border:1px solid rgba(56,189,248,.35);cursor:pointer;transition:background 150ms ease}
+.filter-chip:hover{background:rgba(14,165,233,.2)}
+.dark .filter-chip{background:rgba(56,189,248,.16);color:#7dd3fc;border-color:rgba(56,189,248,.32)}
+.dark .filter-chip:hover{background:rgba(56,189,248,.24)}
+.filter-chip.hidden{display:none}
+@media (prefers-reduced-motion:reduce){.jump-highlight{animation:none!important;outline:2px solid rgba(14,165,233,.5);outline-offset:2px}}

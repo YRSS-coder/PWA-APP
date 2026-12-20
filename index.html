@@ -131,11 +131,12 @@
       </div>
 
       <!-- 每日可用额度提示条（深海蓝青渐变） -->
-      <div id="daily-allowance-banner" class="hidden relative overflow-hidden bg-gradient-to-r from-[#0F1E36] via-[#15365E] to-[#115E70] text-white rounded-[22px] p-5 flex flex-wrap items-center justify-between gap-4 shadow-lg border border-white/10">
+      <div id="daily-allowance-banner" data-drawer="daily-allowance" role="button" tabindex="0" class="drawer-trigger hidden relative overflow-hidden bg-gradient-to-r from-[#0F1E36] via-[#15365E] to-[#115E70] text-white rounded-[22px] p-5 flex flex-wrap items-center justify-between gap-4 shadow-lg border border-white/10">
         <div class="relative z-10">
           <div class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/15 text-[11px] font-medium text-sky-100 mb-2">
             <span class="w-1.5 h-1.5 rounded-full bg-cyan-300"></span>
             本月每日可用额度
+            <span class="drawer-chevron text-[11px] text-cyan-200">›</span>
           </div>
           <p id="daily-allowance-value" class="text-3xl font-bold tracking-[-0.03em] tabular-nums">¥0.00</p>
         </div>
@@ -153,8 +154,8 @@
             </div>
             <p id="kpi-assets" class="text-3xl sm:text-4xl font-bold tracking-[-0.035em] gemini-text-grad tabular-nums mt-1.5 truncate">¥0.00</p>
           </div>
-          <div class="px-3.5 py-2 rounded-2xl bg-white/55 dark:bg-white/[0.08] border border-white/80 dark:border-white/[0.12] backdrop-blur-md text-right shrink-0 max-w-full">
-            <p class="text-[11px] font-medium text-slate-500 dark:text-slate-400">本期收支结余</p>
+          <div data-drawer="net" role="button" tabindex="0" class="drawer-trigger px-3.5 py-2 rounded-2xl bg-white/55 dark:bg-white/[0.08] hover:bg-white/85 dark:hover:bg-white/[0.09] border border-white/80 dark:border-white/[0.12] backdrop-blur-md text-right shrink-0 max-w-full">
+            <p class="text-[11px] font-medium text-slate-500 dark:text-slate-400 inline-flex items-center gap-1">本期收支结余<span class="drawer-chevron text-[11px]">›</span></p>
             <p id="kpi-net" class="text-base sm:text-lg font-bold tracking-[-0.02em] tabular-nums mt-0.5 truncate">¥0.00</p>
           </div>
         </div>
@@ -183,9 +184,9 @@
 
       <!-- 次级轻巧指标条（4 项等高整齐排列） -->
       <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div class="apple-card h-full rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] px-4 py-3.5 flex items-center justify-between gap-2">
+        <div data-drawer="today" role="button" tabindex="0" class="drawer-trigger apple-card h-full rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] hover:shadow-apple-hover px-4 py-3.5 flex items-center justify-between gap-2">
           <div class="min-w-0">
-            <p class="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">今日支出</p>
+            <p class="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate inline-flex items-center gap-1">今日支出<span class="drawer-chevron text-[11px]">›</span></p>
             <p id="kpi-today" class="text-base sm:text-lg font-bold tracking-[-0.02em] text-rose-600 dark:text-rose-400 tabular-nums mt-0.5 truncate">¥0.00</p>
           </div>
           <span class="w-7 h-7 rounded-full bg-rose-500/10 text-rose-500 flex items-center justify-center shrink-0">
@@ -193,9 +194,9 @@
           </span>
         </div>
 
-        <div class="apple-card h-full rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] px-4 py-3.5 flex items-center justify-between gap-2">
+        <div data-drawer="mom" role="button" tabindex="0" class="drawer-trigger apple-card h-full rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] hover:shadow-apple-hover px-4 py-3.5 flex items-center justify-between gap-2">
           <div class="min-w-0">
-            <p class="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">支出环比</p>
+            <p class="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate inline-flex items-center gap-1">支出环比<span class="drawer-chevron text-[11px]">›</span></p>
             <p id="kpi-mom" class="text-base sm:text-lg font-bold tracking-[-0.02em] tabular-nums mt-0.5 truncate">—</p>
           </div>
           <span class="w-7 h-7 rounded-full bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 flex items-center justify-center shrink-0">
@@ -203,9 +204,9 @@
           </span>
         </div>
 
-        <div class="apple-card h-full rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] px-4 py-3.5 flex items-center justify-between gap-2">
+        <div data-jump="records-all" role="button" tabindex="0" class="drawer-trigger apple-card h-full rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] hover:shadow-apple-hover px-4 py-3.5 flex items-center justify-between gap-2">
           <div class="min-w-0">
-            <p class="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">记录笔数</p>
+            <p class="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate inline-flex items-center gap-1">记录笔数<span class="drawer-chevron text-[11px]">›</span></p>
             <p id="kpi-count" class="text-base sm:text-lg font-bold tracking-[-0.02em] tabular-nums mt-0.5 truncate">0 笔</p>
           </div>
           <span class="w-7 h-7 rounded-full bg-sky-500/10 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0">
@@ -287,7 +288,10 @@
       <!-- 最近流水与明细筛选条 -->
       <div id="ov-records-section" class="apple-card rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] shadow-apple p-5 sm:p-6 space-y-4">
         <div class="flex flex-wrap items-center justify-between gap-2">
-          <h2 class="text-[15px] font-semibold tracking-[-0.015em]">流水明细</h2>
+          <div class="flex flex-wrap items-center gap-2 min-w-0">
+            <h2 class="text-[15px] font-semibold tracking-[-0.015em]">流水明细</h2>
+            <div id="df-active-chips" class="flex flex-wrap items-center gap-1.5"></div>
+          </div>
           <button id="reset-detail-filters-btn" type="button" class="lg-btn text-xs font-medium text-slate-600 dark:text-slate-300 px-3 py-1.5 rounded-full whitespace-nowrap cursor-pointer">重置明细筛选</button>
         </div>
 
@@ -499,16 +503,16 @@
     <section id="tab-trips" class="tab-panel hidden space-y-6">
       <!-- 出差汇总 KPI -->
       <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div class="apple-card rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] shadow-apple p-5">
-          <p class="text-xs font-medium text-slate-500">出差总支出</p>
+        <div data-jump="trip-status-all" role="button" tabindex="0" class="drawer-trigger apple-card rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] hover:shadow-apple-hover shadow-apple p-5">
+          <p class="text-xs font-medium text-slate-500 inline-flex items-center gap-1">出差总支出<span class="drawer-chevron text-[11px]">›</span></p>
           <p id="trip-kpi-total" class="text-2xl font-bold tracking-[-0.025em] text-rose-600 dark:text-rose-400 tabular-nums mt-2">¥0.00</p>
         </div>
-        <div class="apple-card rounded-[22px] border border-amber-400/25 shadow-apple p-5">
-          <p class="text-xs font-medium text-amber-700 dark:text-amber-300">待报销金额</p>
+        <div data-jump="trip-status-pending" role="button" tabindex="0" class="drawer-trigger apple-card rounded-[22px] border border-amber-400/25 hover:shadow-apple-hover shadow-apple p-5">
+          <p class="text-xs font-medium text-amber-700 dark:text-amber-300 inline-flex items-center gap-1">待报销金额<span class="drawer-chevron text-[11px]">›</span></p>
           <p id="trip-kpi-pending" class="text-2xl font-bold tracking-[-0.025em] text-amber-600 dark:text-amber-400 tabular-nums mt-2">¥0.00</p>
         </div>
-        <div class="apple-card rounded-[22px] border border-emerald-400/25 shadow-apple p-5">
-          <p class="text-xs font-medium text-emerald-700 dark:text-emerald-300">已报销金额</p>
+        <div data-jump="trip-status-done" role="button" tabindex="0" class="drawer-trigger apple-card rounded-[22px] border border-emerald-400/25 hover:shadow-apple-hover shadow-apple p-5">
+          <p class="text-xs font-medium text-emerald-700 dark:text-emerald-300 inline-flex items-center gap-1">已报销金额<span class="drawer-chevron text-[11px]">›</span></p>
           <p id="trip-kpi-done" class="text-2xl font-bold tracking-[-0.025em] text-emerald-600 dark:text-emerald-400 tabular-nums mt-2">¥0.00</p>
         </div>
       </div>
@@ -534,7 +538,7 @@
       </div>
 
       <!-- 出差明细与批量勾选 -->
-      <div class="apple-card rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] shadow-apple p-5 sm:p-6 space-y-4">
+      <div id="trip-detail-card" class="apple-card rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] shadow-apple p-5 sm:p-6 space-y-4">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="flex flex-wrap items-center gap-2">
             <select id="trip-filter-name" class="px-3.5 py-1.5 text-xs rounded-full lg-control">
