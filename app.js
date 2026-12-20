@@ -1535,15 +1535,20 @@
         const usage = storageUsage();
         let lastText = '从未导出过备份';
         let overdue = state.expenses.length > 0;
+        let overdueDays = 0;
         try {
           const last = localStorage.getItem(LAST_EXPORT_KEY);
           if (last) {
             const days = Math.floor((Date.now() - new Date(last).getTime()) / 86400000);
             lastText = days <= 0 ? '今天已导出备份' : `距上次导出备份已 ${days} 天`;
-            overdue = days > 7;
+            overdue = days > 30;
+            overdueDays = days;
           }
         } catch (e) {}
-        statusEl.textContent = `${lastText} · 本地存储约 ${(usage.bytes / 1024).toFixed(0)} KB / 5 MB（${usage.pct.toFixed(1)}%）${overdue ? ' · 建议立即导出 JSON 存到 iCloud/文件' : ''}`;
+        const overdueHint = overdueDays > 30
+          ? ' · 已超过 30 天未备份，建议立即导出 JSON 存到 iCloud/文件'
+          : ' · 建议导出 JSON 存到 iCloud/文件（超过 30 天未备份将红字提醒）';
+        statusEl.textContent = `${lastText} · 本地存储约 ${(usage.bytes / 1024).toFixed(0)} KB / 5 MB（${usage.pct.toFixed(1)}%）${overdue ? overdueHint : ''}`;
         statusEl.className = overdue
           ? 'text-xs font-semibold text-rose-600 dark:text-rose-400 leading-relaxed'
           : 'text-xs text-slate-500 leading-relaxed';
@@ -1874,6 +1879,19 @@
       return '\uFEFF' + lines.join('\r\n');
     }
 
+    function forceDownloadTextFile(filename, content, mime) {
+      const blob = new Blob([content], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      return true;
+    }
+
     async function downloadTextFile(filename, content, mime) {
       const blob = new Blob([content], { type: mime });
       try {
@@ -1885,15 +1903,7 @@
       } catch (e) {
         if (e && e.name === 'AbortError') return false;
       }
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
-      return true;
+      return forceDownloadTextFile(filename, content, mime);
     }
 
     // =========================================================================
@@ -3537,7 +3547,7 @@
                 // 非用户取消错误（如系统拒绝 share），降级为下载导出
               }
             }
-            const ok = await downloadTextFile(filename, payload, 'application/json;charset=utf-8');
+            const ok = forceDownloadTextFile(filename, payload, 'application/json;charset=utf-8');
             if (ok) {
               recordExport('iCloud 备份（降级下载）', state.expenses.length);
               renderSettings();
@@ -3611,34 +3621,70 @@
 
       const refreshCacheBtn = document.getElementById('refresh-cache-btn');
       if (refreshCacheBtn) {
+        let refreshBusy = false;
+        const probeNetwork = () => new Promise((resolve) => {
+          // 主线程受 CSP connect-src 'none' 限制不能 fetch，改用 img-src 'self' 同源小图标探活
+          const img = new Image();
+          let settled = false;
+          const finish = (ok) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            img.onload = null;
+            img.onerror = null;
+            resolve(ok);
+          };
+          const timer = setTimeout(() => finish(false), 2500);
+          img.onload = () => finish(true);
+          img.onerror = () => finish(false);
+          // 使用 ?v= 绕过 SW 的 ignoreSearch 缓存，确保探针直连真实网络
+          img.src = `./icons/icon-192.svg?v=${Date.now()}`;
+        });
         refreshCacheBtn.addEventListener('click', () => {
+          if (refreshBusy) return;
           if (navigator.onLine === false) {
             showToast('当前离线，已保留缓存', 'info');
             return;
           }
           openConfirm('确定刷新缓存吗？只清应用缓存并重新加载最新版，不会删除任何本地账本数据。', async () => {
+            if (refreshBusy) return;
             if (navigator.onLine === false) {
               showToast('当前离线，已保留缓存', 'info');
               return;
             }
-            const appBase = new URL('./', window.location.href).href;
-            const cleanup = (async () => {
-              if ('caches' in window) {
-                const keys = await caches.keys();
-                await Promise.all(keys.filter(k => k.startsWith('personal-bill-')).map(k => caches.delete(k)));
-              }
-              if ('serviceWorker' in navigator) {
-                const regs = await navigator.serviceWorker.getRegistrations();
-                await Promise.all(regs.filter(r => r.scope === appBase || r.scope.startsWith(appBase)).map(r => r.unregister()));
-              }
-            })();
-            const timeout = new Promise(resolve => setTimeout(resolve, 3000));
+            refreshBusy = true;
+            refreshCacheBtn.disabled = true;
+            let willReload = false;
             try {
-              await Promise.race([cleanup, timeout]);
-            } catch (e) {
-              // 清理失败或超时仍兜底重载页面
-            } finally {
+              const reachable = await probeNetwork();
+              if (!reachable) {
+                showToast('网络不可达，已保留离线缓存', 'info');
+                return;
+              }
+              const appBase = new URL('./', window.location.href).href;
+              const cleanup = (async () => {
+                if ('caches' in window) {
+                  const keys = await caches.keys();
+                  await Promise.all(keys.filter(k => k.startsWith('personal-bill-')).map(k => caches.delete(k)));
+                }
+                if ('serviceWorker' in navigator) {
+                  const regs = await navigator.serviceWorker.getRegistrations();
+                  await Promise.all(regs.filter(r => r.scope === appBase || r.scope.startsWith(appBase)).map(r => r.unregister()));
+                }
+              })();
+              const timeout = new Promise(resolve => setTimeout(resolve, 3000));
+              willReload = true;
+              try {
+                await Promise.race([cleanup, timeout]);
+              } catch (e) {
+                // 清理失败或超时仍兜底重载页面
+              }
               window.location.reload();
+            } finally {
+              if (!willReload) {
+                refreshBusy = false;
+                refreshCacheBtn.disabled = false;
+              }
             }
           });
         });
