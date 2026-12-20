@@ -269,7 +269,7 @@
       ovRange: 'month',
       ovMonth: nowShanghaiParts().ym,
       ovYear: nowShanghaiParts().year,
-      ovTrip: '',
+      ovCategory: '',
       ovAccount: '',
       dfType: '',
       dfCategory: '',
@@ -516,11 +516,14 @@
       document.getElementById('trip-datalist').innerHTML = trips.map(t => `<option value="${escapeHtml(t)}"></option>`).join('');
 
       if (!years.includes(ui.ovYear)) ui.ovYear = years[0];
-      if (!trips.includes(ui.ovTrip)) ui.ovTrip = '';
       if (!trips.includes(ui.tripFilterName)) ui.tripFilterName = '';
       if (!accounts.includes(ui.ovAccount)) ui.ovAccount = '';
       if (!accounts.includes(ui.dfAccount)) ui.dfAccount = '';
       if (!accounts.includes(ui.balLedgerAccount)) ui.balLedgerAccount = '';
+      const catSet = new Set([...EXPENSE_CATEGORIES, '收入', '转账']);
+      state.expenses.forEach(e => { if (typeof e.category === 'string' && e.category.trim()) catSet.add(e.category.trim()); });
+      const allCats = Array.from(catSet);
+      if (ui.ovCategory && !allCats.includes(ui.ovCategory)) ui.ovCategory = '';
       const fillYearSelect = (id, current) => {
         const el = document.getElementById(id);
         el.innerHTML = years.map(y => `<option value="${y}">${y} 年</option>`).join('');
@@ -529,12 +532,17 @@
       fillYearSelect('ov-year-picker', ui.ovYear);
       fillYearSelect('export-year', nowShanghaiParts().year);
 
+      const ovCat = document.getElementById('ov-category-filter');
+      if (ovCat) {
+        ovCat.innerHTML = `<option value="">全部分类</option>` + allCats.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+        ovCat.value = ui.ovCategory;
+      }
+
       const fillTripSelect = (id, current, allLabel) => {
         const el = document.getElementById(id);
         el.innerHTML = `<option value="">${allLabel}</option>` + trips.map(t => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`).join('');
         el.value = trips.includes(current) ? current : '';
       };
-      fillTripSelect('ov-trip-filter', ui.ovTrip, '全部出差状态');
       fillTripSelect('trip-filter-name', ui.tripFilterName, '全部出差');
       fillTripSelect('export-trip', '', '选择出差标签');
 
@@ -548,8 +556,7 @@
       fillAccSelect('bal-ledger-account', ui.balLedgerAccount);
 
       const dfCat = document.getElementById('df-category');
-      const allCats = [...EXPENSE_CATEGORIES, '收入', '转账'];
-      dfCat.innerHTML = `<option value="">全部分类</option>` + allCats.map(c => `<option value="${c}">${c}</option>`).join('');
+      dfCat.innerHTML = `<option value="">全部分类</option>` + allCats.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
       dfCat.value = ui.dfCategory;
 
       const bCat = document.getElementById('budget-category');
@@ -592,13 +599,13 @@
       const p = toShanghaiParts(e.occurred_at);
       if (!p) {
         if (range !== 'all') return false;
-        if (ui.ovTrip && e.trip !== ui.ovTrip) return false;
+        if (ui.ovCategory && e.category !== ui.ovCategory) return false;
         if (ui.ovAccount && e.account !== ui.ovAccount && e.transfer_to !== ui.ovAccount) return false;
         return true;
       }
       if (range === 'month' && p.ym !== monthStr) return false;
       if (range === 'year' && p.year !== yearStr) return false;
-      if (ui.ovTrip && e.trip !== ui.ovTrip) return false;
+      if (ui.ovCategory && e.category !== ui.ovCategory) return false;
       if (ui.ovAccount && e.account !== ui.ovAccount && e.transfer_to !== ui.ovAccount) return false;
       return true;
     }
@@ -2272,7 +2279,7 @@
           ? (ui.privacyMode ? '占比 ***' : `占本期${typeLabel} ${((totalC / totalAllTypeC) * 100).toFixed(1)}%`)
           : '';
         titleEl.textContent = category ? `${category} · ${typeLabel}明细` : `本期${typeLabel}`;
-        subEl.textContent = `${periodLabel}${ui.ovAccount ? ` · ${ui.ovAccount}` : ''}${ui.ovTrip ? ` · ${ui.ovTrip}` : ''} · 共 ${rows.length} 笔`;
+        subEl.textContent = `${periodLabel}${ui.ovAccount ? ` · ${ui.ovAccount}` : ''}${ui.ovCategory ? ` · ${ui.ovCategory}` : ''} · 共 ${rows.length} 笔`;
 
         const visible = rows.slice(0, d.limit);
         const listHtml = visible.length === 0
@@ -3133,7 +3140,7 @@
       });
       document.getElementById('ov-month-picker').addEventListener('change', (e) => { ui.ovMonth = /^\d{4}-\d{2}$/.test(e.target.value) ? e.target.value : nowShanghaiParts().ym; e.target.value = ui.ovMonth; renderOverview(); });
       document.getElementById('ov-year-picker').addEventListener('change', (e) => { ui.ovYear = e.target.value; renderOverview(); });
-      document.getElementById('ov-trip-filter').addEventListener('change', (e) => { ui.ovTrip = e.target.value; renderOverview(); });
+      document.getElementById('ov-category-filter').addEventListener('change', (e) => { ui.ovCategory = e.target.value; renderOverview(); });
       document.getElementById('ov-account-filter').addEventListener('change', (e) => { ui.ovAccount = e.target.value; renderOverview(); });
       document.getElementById('goto-budget-btn').addEventListener('click', () => switchTab('settings'));
 
