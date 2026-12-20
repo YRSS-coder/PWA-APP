@@ -3847,17 +3847,29 @@
       if (parts.length < 3) return null;
       const draftId = safeStr(parts[1], 80).trim();
       const rawAmt = safeStr(parts[2], 40).replace(/[¥￥,\s]/g, '');
-      const parsedAmt = rawAmt ? safeAmount(rawAmt) : null;
+      const parsedAmt = /^[+-]?\d+(?:\.\d+)?$/.test(rawAmt) ? safeAmount(Math.abs(Number(rawAmt))) : null;
       const amount = (parsedAmt !== null && parsedAmt > 0) ? parsedAmt : null;
       if (!draftId || amount === null) return null;
       const account = safeStr(parts[3] || '', 60).trim() || '微信';
-      const note = safeStr(parts.slice(4).join('|'), 500).trim();
+      let type = 'expense';
+      let noteParts = parts.slice(4);
+      if (parts.length >= 6) {
+        const lastRaw = safeStr(parts[parts.length - 1], 20).trim().toLowerCase();
+        if (lastRaw === 'income' || lastRaw === 'expense') {
+          type = lastRaw;
+          noteParts = parts.slice(4, -1);
+        } else if (lastRaw === '') {
+          noteParts = parts.slice(4, -1);
+        }
+      }
+      const note = safeStr(noteParts.join('|'), 500).trim();
       return {
         draftId,
         amount,
         account,
         note,
-        category: guessCategory(note, 'expense')
+        type,
+        category: guessCategory(note, type)
       };
     }
 
@@ -3885,8 +3897,9 @@
           return;
         }
         openExpenseModal(null);
-        setModalType('expense', { skipRenders: true });
-        renderModalCategoryGrid(EXPENSE_CATEGORIES, parsed.category);
+        setModalType(parsed.type, { skipRenders: true });
+        const validCats = parsed.type === 'income' ? ['收入'] : EXPENSE_CATEGORIES;
+        renderModalCategoryGrid(validCats, parsed.category);
         renderModalAccountChips(parsed.account, '');
         const amtEl = document.getElementById('m-amount');
         const noteEl = document.getElementById('m-note');
