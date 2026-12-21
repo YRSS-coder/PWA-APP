@@ -1178,23 +1178,23 @@
       grid.innerHTML = list.map(b => {
         const isPending = b.account === PENDING_ACC;
         const accent = getAccountAccent(b.account);
-        const badgeText = isPending ? '待核对中转 · 不计净资产' : (b.as_of ? '已校准' : '从 0 起算');
+        const badgeText = isPending ? '待核对' : (b.as_of ? '已校准' : '从0起');
         const badgeCls = isPending
           ? 'bg-amber-500/12 text-amber-700 dark:text-amber-300'
           : (b.as_of ? accent.badge : 'bg-slate-100 dark:bg-white/[0.06] text-slate-400');
         return `
-        <div data-drawer-account="${escapeHtml(b.account)}" role="button" tabindex="0" class="drawer-trigger apple-card relative overflow-hidden rounded-[22px] border ${isPending ? 'border-amber-400/25' : 'border-black/[0.05] dark:border-white/[0.08]'} shadow-apple hover:shadow-apple-hover p-5 space-y-3">
+        <div data-drawer-account="${escapeHtml(b.account)}" role="button" tabindex="0" class="drawer-trigger balance-card-square apple-card relative overflow-hidden rounded-[22px] border ${isPending ? 'border-amber-400/25' : 'border-black/[0.05] dark:border-white/[0.08]'} shadow-apple hover:shadow-apple-hover p-3.5 sm:p-5 flex flex-col justify-between min-w-0">
           <div class="absolute inset-x-0 top-0 h-1 bg-gradient-to-r ${isPending ? 'from-amber-400 to-amber-500' : accent.bar}"></div>
-          <div class="flex items-center justify-between gap-2">
-            <span class="text-sm font-semibold truncate inline-flex items-center gap-1">${escapeHtml(b.account)}<span class="drawer-chevron text-xs text-slate-400">›</span></span>
-            <span class="text-[11px] font-medium px-2.5 py-0.5 rounded-full shrink-0 ${badgeCls}">
+          <div class="flex items-start justify-between gap-1.5 min-w-0">
+            <span class="text-xs sm:text-sm font-semibold truncate inline-flex items-center gap-0.5 min-w-0">${escapeHtml(b.account)}<span class="drawer-chevron text-xs text-slate-400 shrink-0">›</span></span>
+            <span class="text-[10px] sm:text-[11px] font-medium px-1.5 sm:px-2 py-0.5 rounded-full shrink-0 whitespace-nowrap ${badgeCls}">
               ${badgeText}
             </span>
           </div>
-          <p class="text-2xl font-bold tracking-[-0.025em] tabular-nums ${b.current >= 0 ? 'text-slate-900 dark:text-white' : 'text-rose-600 dark:text-rose-400'}">${formatMoney(b.current)}</p>
-          <div class="pt-2.5 border-t border-black/[0.05] dark:border-white/[0.07] text-[11px] text-slate-400 space-y-1">
-            <p class="truncate">基准：${formatMoney(b.initial_balance)} ${b.as_of ? `(${toShanghaiParts(b.as_of)?.display})` : ''}</p>
-            <p>基准后变动：<span class="font-semibold tabular-nums ${b.delta >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}">${b.delta >= 0 ? '+' : '-'}${formatMoney(Math.abs(b.delta))}</span></p>
+          <p class="text-lg sm:text-2xl font-bold tracking-[-0.025em] tabular-nums truncate ${b.current >= 0 ? 'text-slate-900 dark:text-white' : 'text-rose-600 dark:text-rose-400'}">${formatMoney(b.current)}</p>
+          <div class="pt-2 border-t border-black/[0.05] dark:border-white/[0.07] text-[10px] sm:text-[11px] text-slate-400 space-y-0.5 min-w-0">
+            <p class="truncate">基准：${formatMoney(b.initial_balance)}</p>
+            <p class="truncate">变动：<span class="font-semibold tabular-nums ${b.delta >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}">${b.delta >= 0 ? '+' : '-'}${formatMoney(Math.abs(b.delta))}</span></p>
           </div>
         </div>`;
       }).join('');
@@ -2471,7 +2471,13 @@
             </div>
           </div>
           ${listHtml}`;
-        footEl.innerHTML = `<button type="button" data-dr-action="calibrate-account" class="gemini-btn w-full py-2.5 rounded-full text-white text-xs font-semibold cursor-pointer">校准此账户余额</button>`;
+        const canDeleteAcc = !DEFAULT_ACCOUNTS.includes(acc) && acc !== PENDING_ACC;
+        footEl.innerHTML = canDeleteAcc
+          ? `<div class="grid grid-cols-2 gap-2">
+              <button type="button" data-dr-action="calibrate-account" class="gemini-btn w-full h-10 rounded-full text-white text-xs font-semibold cursor-pointer">校准此账户余额</button>
+              <button type="button" data-dr-action="delete-account" class="lg-btn-danger w-full h-10 rounded-full text-xs font-semibold cursor-pointer">删除账户</button>
+            </div>`
+          : `<button type="button" data-dr-action="calibrate-account" class="gemini-btn w-full py-2.5 rounded-full text-white text-xs font-semibold cursor-pointer">校准此账户余额</button>`;
         return;
       }
 
@@ -3038,6 +3044,21 @@
           const calAmt = document.getElementById('cal-amount');
           if (calAcc) calAcc.value = acc;
           setTimeout(() => { if (calAmt) { calAmt.scrollIntoView({ behavior: 'smooth', block: 'center' }); calAmt.focus(); } }, 120);
+        } else if (act === 'delete-account') {
+          const acc = payload.account || '';
+          if (!acc || DEFAULT_ACCOUNTS.includes(acc) || acc === PENDING_ACC) return;
+          const matchAcc = (e) => e.account === acc || (e.type === 'transfer' && e.transfer_to === acc);
+          const billCount = state.expenses.filter(matchAcc).length;
+          const calCount = state.balances.filter(b => b.account === acc).length;
+          openConfirm(`确定永久删除账户「${acc}」吗？将同时删除该账户相关的全部账单 ${billCount} 笔（含转账）${calCount ? '及基准校准记录' : ''}，且无法恢复！`, () => {
+            const next = JSON.parse(JSON.stringify(state));
+            next.expenses = next.expenses.filter(e => !matchAcc(e));
+            next.balances = next.balances.filter(b => b.account !== acc);
+            if (!commitState(next)) return;
+            closeDrawer(false);
+            renderAll();
+            showToast(`已删除账户「${acc}」及 ${billCount} 笔相关账单`);
+          });
         }
       });
 

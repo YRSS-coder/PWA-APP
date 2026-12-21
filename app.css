@@ -90,3 +90,8 @@ header.sticky,#mobile-nav{transform:translateZ(0)}
 .lg-btn-green:hover{background:linear-gradient(145deg,rgba(16,185,129,.24),rgba(52,211,153,.17))}
 .lg-btn-green:active{transform:scale(.96)}
 .dark .lg-btn-green{background:linear-gradient(145deg,rgba(16,185,129,.24),rgba(5,150,105,.16));border-color:rgba(52,211,153,.36);color:#6ee7b7;box-shadow:inset 0 1px 1px hsla(0,0%,100%,.14)}
+/* ==================== v26：账户页正方形卡片 ==================== */
+.balance-card-square{aspect-ratio:1/1}
+/* ==================== v26 补齐：正方形账户卡片 6 个未预编译工具类 ==================== */
+.text-lg{font-size:1.125rem;line-height:1.75rem}
+@media (min-width:640px){.sm\:gap-4{gap:1rem}.sm\:p-5{padding:1.25rem}.sm\:px-2{padding-left:.5rem;padding-right:.5rem}.sm\:text-\[11px\]{font-size:11px}.sm\:text-2xl{font-size:1.5rem;line-height:2rem}}
