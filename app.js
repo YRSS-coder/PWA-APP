@@ -3108,6 +3108,13 @@
     // =========================================================================
     function bindEvents() {
       bindDrawerEvents();
+      // 总览四模块折叠按钮：事件委托确保冷启动即刻可点
+      document.addEventListener('click', (ev) => {
+        const btn = ev.target.closest('[data-ov-toggle]');
+        if (!btn) return;
+        const key = btn.dataset.ovToggle;
+        setOvSectionExpanded(key, !ovExpanded[key]);
+      });
       // 流水明细容器级事件委托（配合单套 DOM 渲染）
       const ovMobileBox = document.getElementById('ov-records-mobile');
       if (ovMobileBox) {
@@ -4012,6 +4019,8 @@
         const hdr = document.querySelector(`[data-ov-hdr="${key}"]`);
         if (hdr) hdr.classList.toggle('mb-4', open);
       });
+      const recSec = document.getElementById('ov-records-section');
+      if (recSec) recSec.classList.toggle('space-y-4', !!ovExpanded.records);
     }
 
     function setOvSectionExpanded(key, open) {
@@ -4028,12 +4037,6 @@
       loadState();
       bindEvents();
       syncOvCollapseUI();
-      document.querySelectorAll('[data-ov-toggle]').forEach(btn => {
-        btn.addEventListener('click', () => {
-          const key = btn.dataset.ovToggle;
-          setOvSectionExpanded(key, !ovExpanded[key]);
-        });
-      });
       document.getElementById('app-splash').addEventListener('click', dismissSplash);
       const pasteBtn = document.getElementById('paste-add-btn');
       if (pasteBtn) pasteBtn.addEventListener('click', handlePasteAccounting);

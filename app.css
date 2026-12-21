@@ -97,8 +97,9 @@ header.sticky,#mobile-nav{transform:translateZ(0)}
 .ov-collapse-btn:hover{background:rgba(148,163,184,.18);color:#334155}
 .dark .ov-collapse-btn{color:#94a3b8;background:rgba(255,255,255,.06)}
 .dark .ov-collapse-btn:hover{background:rgba(255,255,255,.12);color:#e2e8f0}
-.ov-collapse-arrow{display:inline-block;font-size:10px;transition:transform .18s cubic-bezier(.22,1,.36,1)}
-.ov-collapse-btn[aria-expanded="true"] .ov-collapse-arrow{transform:rotate(180deg)}
+.ov-collapse-arrow{display:inline-block;width:6px;height:6px;margin-top:-2px;margin-left:1px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(45deg);transition:transform .18s cubic-bezier(.22,1,.36,1),margin .18s ease}
+.ov-collapse-btn[aria-expanded="true"] .ov-collapse-arrow{transform:rotate(-135deg);margin-top:2px}
+.ov-collapse-body.hidden{display:none}
 /* ==================== v26 补齐：正方形账户卡片 6 个未预编译工具类 ==================== */
 .text-lg{font-size:1.125rem;line-height:1.75rem}
 @media (min-width:640px){.sm\:gap-4{gap:1rem}.sm\:p-5{padding:1.25rem}.sm\:px-2{padding-left:.5rem;padding-right:.5rem}.sm\:text-\[11px\]{font-size:11px}.sm\:text-2xl{font-size:1.5rem;line-height:2rem}}

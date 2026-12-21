@@ -238,9 +238,9 @@
       </div>
 
       <!-- 图表与排行区 -->
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-5 items-stretch">
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
         <!-- 支出分类环形图 -->
-        <div class="apple-card h-full flex flex-col rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] shadow-apple p-5 sm:p-6">
+        <div class="apple-card flex flex-col rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] shadow-apple p-5 sm:p-6">
           <div class="flex items-center justify-between mb-4">
             <h2 class="text-[15px] font-semibold tracking-[-0.015em]">支出结构占比</h2>
             <span class="text-[11px] px-2.5 py-0.5 rounded-full bg-slate-100 dark:bg-white/[0.06] text-slate-500">点击扇区筛选</span>
@@ -260,36 +260,36 @@
         </div>
 
         <!-- 分类支出排行 -->
-        <div class="apple-card h-full flex flex-col rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] shadow-apple p-5 sm:p-6">
+        <div class="apple-card flex flex-col rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] shadow-apple p-5 sm:p-6">
           <div class="ov-collapse-hdr flex items-center justify-between gap-2" data-ov-hdr="catRank">
             <h2 class="text-[15px] font-semibold tracking-[-0.015em]">分类支出排行</h2>
-            <button type="button" data-ov-toggle="catRank" aria-expanded="false" class="ov-collapse-btn"><span>展开</span><span class="ov-collapse-arrow">▾</span></button>
+            <button type="button" data-ov-toggle="catRank" aria-expanded="false" class="ov-collapse-btn"><span>展开</span><span class="ov-collapse-arrow" aria-hidden="true"></span></button>
           </div>
-          <div id="ov-category-rank" class="hidden space-y-2 max-h-72 overflow-y-auto pr-1"></div>
+          <div id="ov-category-rank" class="ov-collapse-body hidden space-y-2 max-h-72 overflow-y-auto pr-1"></div>
         </div>
       </div>
 
       <!-- 单笔消费 Top 5 & 账户收支概览 -->
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-5 items-stretch">
-        <div class="apple-card h-full flex flex-col rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] shadow-apple p-5 sm:p-6">
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
+        <div class="apple-card flex flex-col rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] shadow-apple p-5 sm:p-6">
           <div class="ov-collapse-hdr flex items-center justify-between gap-2" data-ov-hdr="top5">
             <h2 class="text-[15px] font-semibold tracking-[-0.015em]">单笔消费 Top 5</h2>
-            <button type="button" data-ov-toggle="top5" aria-expanded="false" class="ov-collapse-btn"><span>展开</span><span class="ov-collapse-arrow">▾</span></button>
+            <button type="button" data-ov-toggle="top5" aria-expanded="false" class="ov-collapse-btn"><span>展开</span><span class="ov-collapse-arrow" aria-hidden="true"></span></button>
           </div>
-          <div id="ov-top5-list" class="hidden space-y-2.5"></div>
+          <div id="ov-top5-list" class="ov-collapse-body hidden space-y-2.5"></div>
         </div>
 
-        <div class="apple-card h-full flex flex-col rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] shadow-apple p-5 sm:p-6">
+        <div class="apple-card flex flex-col rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] shadow-apple p-5 sm:p-6">
           <div class="ov-collapse-hdr flex items-center justify-between gap-2" data-ov-hdr="accSum">
             <h2 class="text-[15px] font-semibold tracking-[-0.015em]">账户收支概览</h2>
-            <button type="button" data-ov-toggle="accSum" aria-expanded="false" class="ov-collapse-btn"><span>展开</span><span class="ov-collapse-arrow">▾</span></button>
+            <button type="button" data-ov-toggle="accSum" aria-expanded="false" class="ov-collapse-btn"><span>展开</span><span class="ov-collapse-arrow" aria-hidden="true"></span></button>
           </div>
-          <div id="ov-account-summary" class="hidden space-y-2.5 max-h-72 overflow-y-auto pr-1"></div>
+          <div id="ov-account-summary" class="ov-collapse-body hidden space-y-2.5 max-h-72 overflow-y-auto pr-1"></div>
         </div>
       </div>
 
       <!-- 最近流水与明细筛选条 -->
-      <div id="ov-records-section" class="apple-card rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] shadow-apple p-5 sm:p-6 space-y-4">
+      <div id="ov-records-section" class="apple-card rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] shadow-apple p-5 sm:p-6">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex flex-wrap items-center gap-2 min-w-0">
             <h2 class="text-[15px] font-semibold tracking-[-0.015em]">流水明细</h2>
@@ -297,11 +297,11 @@
           </div>
           <div class="flex items-center gap-2 shrink-0">
             <button id="reset-detail-filters-btn" type="button" class="lg-btn text-xs font-medium text-slate-600 dark:text-slate-300 px-3 py-1.5 rounded-full whitespace-nowrap cursor-pointer">重置明细筛选</button>
-            <button type="button" data-ov-toggle="records" aria-expanded="false" class="ov-collapse-btn"><span>展开</span><span class="ov-collapse-arrow">▾</span></button>
+            <button type="button" data-ov-toggle="records" aria-expanded="false" class="ov-collapse-btn"><span>展开</span><span class="ov-collapse-arrow" aria-hidden="true"></span></button>
           </div>
         </div>
 
-        <div id="ov-records-body" class="hidden space-y-4">
+        <div id="ov-records-body" class="ov-collapse-body hidden space-y-4">
         <!-- 明细筛选条 -->
         <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
           <select id="df-type" class="px-3.5 py-2 text-xs rounded-xl lg-control">
