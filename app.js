@@ -1013,6 +1013,7 @@
       document.getElementById('df-account').value = ui.dfAccount;
       document.getElementById('df-reimbursed').value = ui.dfReimbursed;
       if (showAll) ui.showAllRecords = true;
+      setOvSectionExpanded('records', true);
       renderDetailOnly();
       const sec = document.getElementById('ov-records-section');
       if (sec) {
@@ -3980,12 +3981,59 @@
       });
     }
 
+    // 总览页四模块折叠状态（默认收起，本次会话内记住）
+    const OV_COLLAPSE_KEY = 'pb_ov_expanded_v1';
+    const OV_COLLAPSE_MAP = {
+      catRank: 'ov-category-rank',
+      top5: 'ov-top5-list',
+      accSum: 'ov-account-summary',
+      records: 'ov-records-body'
+    };
+    const ovExpanded = { catRank: false, top5: false, accSum: false, records: false };
+    try {
+      const saved = sessionStorage.getItem(OV_COLLAPSE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        Object.keys(OV_COLLAPSE_MAP).forEach(k => { if (parsed && parsed[k] === true) ovExpanded[k] = true; });
+      }
+    } catch (e) {}
+
+    function syncOvCollapseUI() {
+      Object.entries(OV_COLLAPSE_MAP).forEach(([key, bodyId]) => {
+        const open = !!ovExpanded[key];
+        const body = document.getElementById(bodyId);
+        if (body) body.classList.toggle('hidden', !open);
+        const btn = document.querySelector(`[data-ov-toggle="${key}"]`);
+        if (btn) {
+          btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+          const lbl = btn.querySelector('span');
+          if (lbl) lbl.textContent = open ? '收起' : '展开';
+        }
+        const hdr = document.querySelector(`[data-ov-hdr="${key}"]`);
+        if (hdr) hdr.classList.toggle('mb-4', open);
+      });
+    }
+
+    function setOvSectionExpanded(key, open) {
+      if (!(key in OV_COLLAPSE_MAP)) return;
+      ovExpanded[key] = !!open;
+      try { sessionStorage.setItem(OV_COLLAPSE_KEY, JSON.stringify(ovExpanded)); } catch (e) {}
+      syncOvCollapseUI();
+    }
+
     // 启动应用（等 defer 脚本如 Chart.js 就绪后再初始化，顶层 4s 开屏兜底已提前启动）
     function bootApp() {
       initTheme();
       initPrivacy();
       loadState();
       bindEvents();
+      syncOvCollapseUI();
+      document.querySelectorAll('[data-ov-toggle]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const key = btn.dataset.ovToggle;
+          setOvSectionExpanded(key, !ovExpanded[key]);
+        });
+      });
       document.getElementById('app-splash').addEventListener('click', dismissSplash);
       const pasteBtn = document.getElementById('paste-add-btn');
       if (pasteBtn) pasteBtn.addEventListener('click', handlePasteAccounting);

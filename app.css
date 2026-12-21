@@ -92,6 +92,13 @@ header.sticky,#mobile-nav{transform:translateZ(0)}
 .dark .lg-btn-green{background:linear-gradient(145deg,rgba(16,185,129,.24),rgba(5,150,105,.16));border-color:rgba(52,211,153,.36);color:#6ee7b7;box-shadow:inset 0 1px 1px hsla(0,0%,100%,.14)}
 /* ==================== v26：账户页正方形卡片 ==================== */
 .balance-card-square{aspect-ratio:1/1}
+/* ==================== v27：总览页四模块折叠按钮 ==================== */
+.ov-collapse-btn{display:inline-flex;align-items:center;gap:3px;padding:3px 9px;border-radius:9999px;font-size:11px;font-weight:500;line-height:1.3;color:#64748b;background:rgba(148,163,184,.1);cursor:pointer;white-space:nowrap;flex-shrink:0;transition:background .15s ease,color .15s ease}
+.ov-collapse-btn:hover{background:rgba(148,163,184,.18);color:#334155}
+.dark .ov-collapse-btn{color:#94a3b8;background:rgba(255,255,255,.06)}
+.dark .ov-collapse-btn:hover{background:rgba(255,255,255,.12);color:#e2e8f0}
+.ov-collapse-arrow{display:inline-block;font-size:10px;transition:transform .18s cubic-bezier(.22,1,.36,1)}
+.ov-collapse-btn[aria-expanded="true"] .ov-collapse-arrow{transform:rotate(180deg)}
 /* ==================== v26 补齐：正方形账户卡片 6 个未预编译工具类 ==================== */
 .text-lg{font-size:1.125rem;line-height:1.75rem}
 @media (min-width:640px){.sm\:gap-4{gap:1rem}.sm\:p-5{padding:1.25rem}.sm\:px-2{padding-left:.5rem;padding-right:.5rem}.sm\:text-\[11px\]{font-size:11px}.sm\:text-2xl{font-size:1.5rem;line-height:2rem}}
