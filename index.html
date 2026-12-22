@@ -93,10 +93,10 @@
 
       <!-- 全局右侧操作：隐私模式 + 主题切换 + 记一笔（液态玻璃） -->
       <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
-        <button id="privacy-toggle-btn" type="button" title="切换隐私模式（隐藏/显示金额）" class="lg-btn w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center text-slate-600 dark:text-slate-200 cursor-pointer shrink-0">
+        <button id="privacy-toggle-btn" type="button" title="切换隐私模式（隐藏/显示金额）" aria-label="切换隐私模式（隐藏/显示金额）" aria-pressed="false" class="lg-btn w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center text-slate-600 dark:text-slate-200 cursor-pointer shrink-0">
           <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none"><path d="M2.5 12C4.5 7.8 8 5.5 12 5.5C16 5.5 19.5 7.8 21.5 12C19.5 16.2 16 18.5 12 18.5C8 18.5 4.5 16.2 2.5 12Z" stroke="currentColor" stroke-width="1.85" stroke-linejoin="round"/><circle cx="12" cy="12" r="2.8" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.85"/></svg>
         </button>
-        <button id="theme-toggle-btn" type="button" title="切换深色/浅色主题" class="lg-btn w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center text-sm cursor-pointer shrink-0">
+        <button id="theme-toggle-btn" type="button" title="切换深色/浅色主题" aria-label="切换深色/浅色主题" class="lg-btn w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center text-sm cursor-pointer shrink-0">
           <svg class="w-4 h-4 text-[#0284C7]" viewBox="0 0 24 24" fill="none"><path d="M19.5 14.2A7.5 7.5 0 0 1 9.8 4.5A7.5 7.5 0 1 0 19.5 14.2Z" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/><path d="M16.5 5.2V7.2M15.5 6.2H17.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
         </button>
         <button id="paste-add-btn" type="button" title="从剪贴板识别 #acc|... 快捷记账" class="lg-btn px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-full text-sky-700 dark:text-sky-300 text-xs font-semibold whitespace-nowrap cursor-pointer shrink-0">
@@ -379,15 +379,15 @@
         <form id="calibrate-balance-form" class="apple-card h-full flex flex-col rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] shadow-apple p-5 gap-3.5">
           <h3 class="text-[15px] font-semibold">设置 / 校准基准余额</h3>
           <div class="min-w-0">
-            <label class="block text-xs font-medium text-slate-500 mb-1">账户</label>
+            <label for="cal-account" class="block text-xs font-medium text-slate-500 mb-1">账户</label>
             <input id="cal-account" list="account-datalist" required maxlength="60" placeholder="如：微信" class="w-full px-3.5 py-2 text-xs sm:text-sm rounded-xl lg-control" />
           </div>
           <div class="min-w-0">
-            <label class="block text-xs font-medium text-slate-500 mb-1">基准余额（¥）</label>
+            <label for="cal-amount" class="block text-xs font-medium text-slate-500 mb-1">基准余额（¥）</label>
             <input id="cal-amount" type="number" step="0.01" required placeholder="0.00" class="w-full px-3.5 py-2 text-xs sm:text-sm rounded-xl lg-control" />
           </div>
           <div class="min-w-0">
-            <label class="block text-xs font-medium text-slate-500 mb-1">基准时点（Asia/Shanghai）</label>
+            <label for="cal-asof" class="block text-xs font-medium text-slate-500 mb-1">基准时点（Asia/Shanghai）</label>
             <input id="cal-asof" type="datetime-local" required class="w-full px-3 py-2 text-xs sm:text-sm rounded-xl lg-control" />
           </div>
           <button type="submit" class="mt-auto lg-btn-ink w-full py-2.5 rounded-full text-xs font-semibold cursor-pointer">保存校准</button>
@@ -397,15 +397,15 @@
         <form id="adjust-balance-form" class="apple-card h-full flex flex-col rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] shadow-apple p-5 gap-3.5">
           <h3 class="text-[15px] font-semibold">手动增减一笔余额</h3>
           <div class="min-w-0">
-            <label class="block text-xs font-medium text-slate-500 mb-1">账户</label>
+            <label for="adj-account" class="block text-xs font-medium text-slate-500 mb-1">账户</label>
             <input id="adj-account" list="account-datalist" required placeholder="如：银行卡" class="w-full px-3.5 py-2 text-xs sm:text-sm rounded-xl lg-control" />
           </div>
           <div class="min-w-0">
-            <label class="block text-xs font-medium text-slate-500 mb-1">增减金额（正数增加，负数减少）</label>
+            <label for="adj-delta" class="block text-xs font-medium text-slate-500 mb-1">增减金额（正数增加，负数减少）</label>
             <input id="adj-delta" type="number" step="0.01" required placeholder="如：+500 或 -120" class="w-full px-3.5 py-2 text-xs sm:text-sm rounded-xl lg-control" />
           </div>
           <div class="min-w-0">
-            <label class="block text-xs font-medium text-slate-500 mb-1">备注</label>
+            <label for="adj-note" class="block text-xs font-medium text-slate-500 mb-1">备注</label>
             <input id="adj-note" type="text" placeholder="如：余额盘点调整" class="w-full px-3.5 py-2 text-xs sm:text-sm rounded-xl lg-control" />
           </div>
           <button type="submit" class="mt-auto lg-btn-sky w-full py-2.5 rounded-full text-xs font-semibold cursor-pointer">生成调整记录</button>
@@ -416,20 +416,20 @@
           <h3 class="text-[15px] font-semibold">手动录入工资</h3>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <div class="min-w-0">
-              <label class="block text-xs font-medium text-slate-500 mb-1">工资金额（¥）</label>
+              <label for="sal-amount" class="block text-xs font-medium text-slate-500 mb-1">工资金额（¥）</label>
               <input id="sal-amount" type="number" step="0.01" min="0.01" required placeholder="15000" class="w-full px-3 py-2 text-xs sm:text-sm rounded-xl lg-control" />
             </div>
             <div class="min-w-0">
-              <label class="block text-xs font-medium text-slate-500 mb-1">发薪日期</label>
+              <label for="sal-date" class="block text-xs font-medium text-slate-500 mb-1">发薪日期</label>
               <input id="sal-date" type="date" required class="w-full px-3 py-2 text-xs sm:text-sm rounded-xl lg-control" />
             </div>
           </div>
           <div class="min-w-0">
-            <label class="block text-xs font-medium text-slate-500 mb-1">入账账户</label>
+            <label for="sal-account" class="block text-xs font-medium text-slate-500 mb-1">入账账户</label>
             <input id="sal-account" list="account-datalist" required value="银行卡" class="w-full px-3.5 py-2 text-xs sm:text-sm rounded-xl lg-control" />
           </div>
           <div class="min-w-0">
-            <label class="block text-xs font-medium text-slate-500 mb-1">备注</label>
+            <label for="sal-note" class="block text-xs font-medium text-slate-500 mb-1">备注</label>
             <input id="sal-note" type="text" placeholder="如：12月工资" class="w-full px-3.5 py-2 text-xs sm:text-sm rounded-xl lg-control" />
           </div>
           <button type="submit" class="mt-auto gemini-btn w-full py-2.5 rounded-full text-white text-xs font-semibold shadow-gemini transition cursor-pointer">录入工资</button>
@@ -681,6 +681,10 @@
             <button id="clear-all-data-btn" type="button" class="lg-btn-danger w-full h-10 px-3 rounded-full text-xs font-semibold flex items-center justify-center whitespace-nowrap cursor-pointer">清空全部数据</button>
           </div>
           <p class="text-[11px] text-center text-slate-400">点「备份到 iCloud」后选 存储到文件 → iCloud 云盘</p>
+          <div id="corrupt-backup-bar" class="hidden rounded-2xl bg-amber-500/10 border border-amber-400/30 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
+            <span class="text-amber-800 dark:text-amber-200 font-medium">检测到损坏前隔离的原始数据</span>
+            <button id="export-corrupt-btn" type="button" class="lg-btn px-3 py-1 rounded-full text-amber-800 dark:text-amber-200 text-xs font-semibold whitespace-nowrap cursor-pointer">导出原始数据</button>
+          </div>
           <div id="backup-history-list" class="text-[11px] text-slate-400 space-y-1 max-h-24 overflow-y-auto pt-1"></div>
         </div>
       </div>
@@ -770,7 +774,7 @@
   </aside>
 
   <!-- 全局：记一笔 / 编辑（紧凑三段式：iOS 底部抽屉 + 桌面居中弹窗） -->
-  <div id="expense-modal" class="hidden fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4">
+  <div id="expense-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title" class="hidden fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4">
     <form id="expense-modal-form" class="sheet-enter liquid-modal modal-shell w-full max-w-md rounded-t-[30px] sm:rounded-[30px] border-t sm:border border-white/85 dark:border-white/[0.14]">
       <input id="m-id" type="hidden" />
       <input id="m-account" type="hidden" value="微信" />
@@ -790,7 +794,7 @@
             <button type="button" data-mtype="income" class="m-type-btn py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer">收入</button>
             <button type="button" data-mtype="transfer" class="m-type-btn py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer">转账</button>
           </div>
-          <button id="close-modal-btn" type="button" aria-label="关闭" class="lg-btn w-7 h-7 rounded-full text-slate-500 dark:text-slate-300 text-xs flex items-center justify-center cursor-pointer shrink-0">✕</button>
+          <button id="close-modal-btn" type="button" aria-label="关闭" class="lg-btn w-9 h-9 rounded-full text-slate-500 dark:text-slate-300 text-xs flex items-center justify-center cursor-pointer shrink-0">✕</button>
         </div>
       </div>
 
@@ -869,7 +873,7 @@
   </div>
 
   <!-- 通用确认弹窗（替代 confirm） -->
-  <div id="confirm-modal" class="hidden fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-md flex items-center justify-center p-4">
+  <div id="confirm-modal" role="dialog" aria-modal="true" aria-labelledby="confirm-message" class="hidden fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-md flex items-center justify-center p-4">
     <div class="modal-enter liquid-modal w-full max-w-xs rounded-[26px] border border-white/80 dark:border-white/[0.14] p-5 space-y-4">
       <p id="confirm-message" class="text-sm font-semibold"></p>
       <div class="flex justify-end gap-2">

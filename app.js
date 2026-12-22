@@ -138,6 +138,15 @@
         }).slice(0, 30)
       };
       const dropped = parsed.expenses.length - out.expenses.length;
+      const seenExpenseIds = new Set();
+      out.expenses.forEach(e => {
+        if (seenExpenseIds.has(e.id)) {
+          let nextId = uid();
+          while (seenExpenseIds.has(nextId)) nextId = uid();
+          e.id = nextId;
+        }
+        seenExpenseIds.add(e.id);
+      });
       return { state: out, dropped };
     }
     function tryWriteState(next) {
@@ -182,11 +191,9 @@
     }
     function recordExport(note, count) {
       try { localStorage.setItem(LAST_EXPORT_KEY, new Date().toISOString()); } catch (e) {}
-      const prev = state.backups.slice();
-      state.backups.unshift({ created_at: new Date().toISOString(), count: Math.max(0, Math.trunc(count || 0)), note });
-      state.backups = state.backups.slice(0, 30);
-      if (!tryWriteState(state)) {
-        state.backups = prev;
+      const nextBackups = [{ created_at: new Date().toISOString(), count: Math.max(0, Math.trunc(count || 0)), note }, ...state.backups].slice(0, 30);
+      const next = { ...state, backups: nextBackups };
+      if (!commitState(next, { silentError: true })) {
         showToast('备份已导出，但历史记录写入失败（本地存储可能已满）', 'info');
       }
     }
@@ -277,6 +284,13 @@
       return `¥${n.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
     }
 
+    function formatSignedMoney(num, prefix = null) {
+      if (ui.privacyMode) return '¥****';
+      const n = Number(num);
+      const p = prefix !== null ? prefix : (n >= 0 ? '+' : '-');
+      return `${p}${formatMoney(Math.abs(n))}`;
+    }
+
     function uid() {
       return `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
     }
@@ -335,6 +349,12 @@
           stateVersion++;
         }
       } catch (e) {
+        if (e && e.message === 'schema-too-new') {
+          state = { expenses: [], budgets: [], recurring: [], balances: [], backups: [] };
+          stateVersion++;
+          setTimeout(() => showToast('本地数据版本较新，请刷新/升级应用后再打开', 'error'), 600);
+          return;
+        }
         if (raw) { try { localStorage.setItem(CORRUPT_KEY, raw); } catch (e2) {} }
         state = { expenses: [], budgets: [], recurring: [], balances: [], backups: [] };
         stateVersion++;
@@ -364,10 +384,25 @@
       }, 2800);
     }
 
+    let confirmTriggerEl = null;
+    let modalTriggerEl = null;
+
     function openConfirm(message, onOk) {
+      confirmTriggerEl = document.activeElement;
       document.getElementById('confirm-message').textContent = message;
       ui.confirmCallback = onOk;
       document.getElementById('confirm-modal').classList.remove('hidden');
+      const okBtn = document.getElementById('confirm-ok-btn');
+      if (okBtn) okBtn.focus({ preventScroll: true });
+    }
+
+    function closeConfirm(restoreFocus = true) {
+      document.getElementById('confirm-modal').classList.add('hidden');
+      ui.confirmCallback = null;
+      if (restoreFocus && confirmTriggerEl && document.contains(confirmTriggerEl) && typeof confirmTriggerEl.focus === 'function') {
+        confirmTriggerEl.focus({ preventScroll: true });
+      }
+      confirmTriggerEl = null;
     }
 
     function initTheme() {
@@ -404,6 +439,8 @@
         ? '<svg class="w-4 h-4 text-[#0284C7] dark:text-sky-400" viewBox="0 0 24 24" fill="none"><path d="M3.5 3.5L20.5 20.5" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"/><path d="M10.4 5.7A9.6 9.6 0 0 1 12 5.5C16 5.5 19.5 7.8 21.5 12A13 13 0 0 1 18.2 16M6.3 7.7A13.5 13.5 0 0 0 2.5 12C4.5 16.2 8 18.5 12 18.5A9.4 9.4 0 0 0 15.2 17.9" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/></svg>'
         : '<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none"><path d="M2.5 12C4.5 7.8 8 5.5 12 5.5C16 5.5 19.5 7.8 21.5 12C19.5 16.2 16 18.5 12 18.5C8 18.5 4.5 16.2 2.5 12Z" stroke="currentColor" stroke-width="1.85" stroke-linejoin="round"/><circle cx="12" cy="12" r="2.8" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.85"/></svg>';
       btn.title = ui.privacyMode ? '已开启隐私模式（点击显示金额）' : '切换隐私模式（隐藏/显示金额）';
+      btn.setAttribute('aria-label', btn.title);
+      btn.setAttribute('aria-pressed', ui.privacyMode ? 'true' : 'false');
     }
 
     // =========================================================================
@@ -484,7 +521,8 @@
           let cursor = monthAdd(rule.last_executed_month, 1);
           while (cursor <= currentMonth && months.length < 12) { months.push(cursor); cursor = monthAdd(cursor, 1); }
           if (months.length === 0 && forceAll) {
-            const exists = next.expenses.some(e => typeof e.note === 'string' && e.note.startsWith(`[周期] ${rule.name}`) && toShanghaiParts(e.occurred_at)?.ym === currentMonth);
+            const prefix = `[周期] ${rule.name}`;
+            const exists = next.expenses.some(e => typeof e.note === 'string' && (e.note === prefix || e.note.startsWith(`${prefix} - `)) && toShanghaiParts(e.occurred_at)?.ym === currentMonth);
             if (!exists) months = [currentMonth];
           }
         } else if (forceAll || currentDay >= Math.min(Number(rule.day_of_month) || 1, new Date(Number(now.year), Number(now.month), 0).getDate())) {
@@ -625,10 +663,7 @@
     function getPreviousPeriod(range, monthStr, yearStr) {
       if (range === 'month') {
         if (!/^\d{4}-\d{2}$/.test(monthStr || '')) return null;
-        const [y, m] = monthStr.split('-').map(Number);
-        const prevY = m === 1 ? y - 1 : y;
-        const prevM = m === 1 ? 12 : m - 1;
-        return `${prevY}-${String(prevM).padStart(2, '0')}`;
+        return monthAdd(monthStr, -1);
       }
       if (range === 'year') return String(Number(yearStr) - 1);
       return null;
@@ -741,7 +776,7 @@
       if (totalBudget && Number(totalBudget.monthly_limit) > 0) {
         const daysInMonth = new Date(Number(now.year), Number(now.month), 0).getDate();
         const remainDays = Math.max(1, daysInMonth - Number(now.day) + 1);
-        const remainBudget = Number(totalBudget.monthly_limit) - totalUsed;
+        const remainBudget = fromCents(centsOf(totalBudget.monthly_limit) - totalUsedCents);
         const daily = Math.max(0, remainBudget / remainDays);
         document.getElementById('daily-allowance-value').textContent = formatMoney(daily);
         document.getElementById('daily-allowance-meta').textContent = `本月剩余 ${remainDays} 天 · 预算剩余 ${formatMoney(remainBudget)}`;
@@ -918,7 +953,7 @@
               <p class="text-[11px] text-slate-400 mt-0.5">${toShanghaiParts(e.occurred_at)?.ymd || ''} · ${escapeHtml(e.category)} · ${escapeHtml(e.account)}</p>
             </div>
           </div>
-          <span class="text-xs sm:text-sm font-semibold text-rose-600 dark:text-rose-400 tabular-nums shrink-0 ml-2">-${formatMoney(e.amount)}</span>
+          <span class="text-xs sm:text-sm font-semibold text-rose-600 dark:text-rose-400 tabular-nums shrink-0 ml-2">${formatSignedMoney(e.amount, '-')}</span>
         </button>`).join('');
 
       el.querySelectorAll('[data-edit-id]').forEach(btn => {
@@ -961,9 +996,9 @@
             <p class="text-[11px] text-slate-400 mt-0.5">${a.count} 笔流水</p>
           </div>
           <div class="text-right text-xs tabular-nums space-y-0.5">
-            <p class="font-semibold text-rose-600 dark:text-rose-400">支 -${formatMoney(fromCents(a.expC))}</p>
-            <p class="font-semibold text-emerald-600 dark:text-emerald-400">收 +${formatMoney(fromCents(a.incC))}</p>
-            ${a.tinC || a.toutC ? `<p class="text-slate-400">转入 +${formatMoney(fromCents(a.tinC))} · 转出 -${formatMoney(fromCents(a.toutC))}</p>` : ''}
+            <p class="font-semibold text-rose-600 dark:text-rose-400">支 ${formatSignedMoney(fromCents(a.expC), '-')}</p>
+            <p class="font-semibold text-emerald-600 dark:text-emerald-400">收 ${formatSignedMoney(fromCents(a.incC), '+')}</p>
+            ${a.tinC || a.toutC ? `<p class="text-slate-400">转入 ${formatSignedMoney(fromCents(a.tinC), '+')} · 转出 ${formatSignedMoney(fromCents(a.toutC), '-')}</p>` : ''}
           </div>
         </button>`).join('');
     }
@@ -1139,7 +1174,7 @@
               <tr data-row-id="${escapeHtml(e.id)}" class="hover:bg-slate-100/60 dark:hover:bg-white/[0.04] transition cursor-pointer">
                 <td class="py-3 pr-3 whitespace-nowrap text-xs text-slate-500 tabular-nums">${p ? p.display : ''}</td>
                 <td class="py-3 px-2 whitespace-nowrap"><span class="px-2.5 py-0.5 rounded-full bg-slate-100 dark:bg-white/[0.07] text-xs font-medium">${escapeHtml(e.category)}</span></td>
-                <td class="py-3 px-2 whitespace-nowrap text-right font-semibold tabular-nums ${amtClass}">${prefix}${formatMoney(e.amount)}</td>
+                <td class="py-3 px-2 whitespace-nowrap text-right font-semibold tabular-nums ${amtClass}">${formatSignedMoney(e.amount, prefix)}</td>
                 <td class="py-3 px-2 whitespace-nowrap text-xs text-slate-600 dark:text-slate-300">${accText}</td>
                 <td class="py-3 px-2 text-xs text-slate-600 dark:text-slate-300 max-w-[180px] truncate">${escapeHtml(e.note || '—')}</td>
                 <td class="py-3 px-2 whitespace-nowrap">${tripBadge}</td>
@@ -1195,7 +1230,7 @@
           <p class="text-lg sm:text-2xl font-bold tracking-[-0.025em] tabular-nums truncate ${b.current >= 0 ? 'text-slate-900 dark:text-white' : 'text-rose-600 dark:text-rose-400'}">${formatMoney(b.current)}</p>
           <div class="pt-2 border-t border-black/[0.05] dark:border-white/[0.07] text-[10px] sm:text-[11px] text-slate-400 space-y-0.5 min-w-0">
             <p class="truncate">基准：${formatMoney(b.initial_balance)}</p>
-            <p class="truncate">变动：<span class="font-semibold tabular-nums ${b.delta >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}">${b.delta >= 0 ? '+' : '-'}${formatMoney(Math.abs(b.delta))}</span></p>
+            <p class="truncate">变动：<span class="font-semibold tabular-nums ${b.delta >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}">${formatSignedMoney(b.delta)}</span></p>
           </div>
         </div>`;
       }).join('');
@@ -1217,7 +1252,7 @@
               <p class="text-xs font-semibold">${escapeHtml(s.note || '收入')}</p>
               <p class="text-[11px] text-slate-400 mt-0.5">${toShanghaiParts(s.occurred_at)?.ymd} · ${escapeHtml(s.account)}</p>
             </div>
-            <span class="text-xs font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">+${formatMoney(s.amount)}</span>
+            <span class="text-xs font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">${formatSignedMoney(s.amount, '+')}</span>
           </div>`).join('');
       salEl.querySelectorAll('[data-edit-id]').forEach(el => el.addEventListener('click', () => openExpenseModal(el.dataset.editId)));
 
@@ -1249,7 +1284,7 @@
             <td class="py-2.5 px-2 whitespace-nowrap font-semibold">${escapeHtml(r.account)}</td>
             <td class="py-2.5 px-2 whitespace-nowrap">${escapeHtml(r.label)}</td>
             <td class="py-2.5 px-2 text-right font-semibold tabular-nums ${r.delta >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}">
-              ${r.delta >= 0 ? '+' : '-'}${formatMoney(Math.abs(r.delta))}
+              ${formatSignedMoney(r.delta)}
             </td>
             <td class="py-2.5 pl-2 text-slate-500 truncate max-w-[160px]">${escapeHtml(r.note || '—')}</td>
           </tr>`).join('');
@@ -1352,7 +1387,7 @@
                 <p class="text-[11px] text-slate-400 mt-0.5">${toShanghaiParts(e.occurred_at)?.display} · ${escapeHtml(e.account)}${e.trip ? ` · 🧳 ${escapeHtml(e.trip)}` : ''}</p>
               </div>
               <div class="flex items-center gap-3 shrink-0">
-                <span class="text-xs sm:text-sm font-semibold tabular-nums ${amtClass}">${prefix}${formatMoney(e.amount)}</span>
+                <span class="text-xs sm:text-sm font-semibold tabular-nums ${amtClass}">${formatSignedMoney(e.amount, prefix)}</span>
                 <button type="button" data-del-id="${escapeHtml(e.id)}" class="lg-btn-danger text-[11px] font-medium px-2.5 py-1 rounded-full cursor-pointer">删除</button>
               </div>
             </div>`;
@@ -1456,7 +1491,7 @@
             <td class="py-3 px-2 whitespace-nowrap text-xs text-slate-500 tabular-nums">${toShanghaiParts(e.occurred_at)?.ymd}</td>
             <td class="py-3 px-2 whitespace-nowrap text-xs font-semibold">${escapeHtml(e.trip)}</td>
             <td class="py-3 px-2 whitespace-nowrap text-xs">${escapeHtml(e.category)}</td>
-            <td class="py-3 px-2 text-right font-semibold text-rose-600 dark:text-rose-400 tabular-nums">-${formatMoney(e.amount)}</td>
+            <td class="py-3 px-2 text-right font-semibold text-rose-600 dark:text-rose-400 tabular-nums">${formatSignedMoney(e.amount, '-')}</td>
             <td class="py-3 px-2 text-xs text-slate-500 truncate max-w-[180px]">${escapeHtml(e.note || '—')}</td>
             <td class="py-3 pl-2 text-right whitespace-nowrap">
               ${e.reimbursed
@@ -1522,8 +1557,7 @@
         bList.querySelectorAll('[data-del-budget]').forEach(btn => {
           btn.addEventListener('click', () => {
             openConfirm('确定删除这条预算吗？', () => {
-              const next = JSON.parse(JSON.stringify(state));
-              next.budgets = next.budgets.filter(b => b.category !== btn.dataset.delBudget);
+              const next = { ...state, budgets: state.budgets.filter(b => b.category !== btn.dataset.delBudget) };
               if (commitState(next)) showToast('已删除预算');
               renderAll();
             });
@@ -1542,26 +1576,23 @@
               <p class="text-[11px] text-slate-400 mt-0.5">${r.type === 'income' ? '收入' : escapeHtml(r.category)} · ${escapeHtml(r.account)} · 上次执行: ${escapeHtml(r.last_executed_month || '未执行')}</p>
             </div>
             <div class="flex items-center gap-2 shrink-0">
-              <span class="font-semibold tabular-nums ${r.type === 'income' ? 'text-emerald-600' : 'text-rose-600'}">${r.type === 'income' ? '+' : '-'}${formatMoney(r.amount)}</span>
+              <span class="font-semibold tabular-nums ${r.type === 'income' ? 'text-emerald-600' : 'text-rose-600'}">${formatSignedMoney(r.amount, r.type === 'income' ? '+' : '-')}</span>
               <button type="button" data-toggle-rec="${escapeHtml(r.id)}" class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold cursor-pointer ${r.enabled ? 'lg-btn-sky' : 'lg-btn text-slate-500 dark:text-slate-400'}">${r.enabled ? '启用' : '停用'}</button>
               <button type="button" data-del-rec="${escapeHtml(r.id)}" class="lg-btn-danger text-[11px] font-medium px-2.5 py-0.5 rounded-full cursor-pointer">删除</button>
             </div>
           </div>`).join('');
         rList.querySelectorAll('[data-toggle-rec]').forEach(btn => {
           btn.addEventListener('click', () => {
-            const next = JSON.parse(JSON.stringify(state));
-            const rule = next.recurring.find(x => x.id === btn.dataset.toggleRec);
-            if (rule) {
-              rule.enabled = !rule.enabled;
-              if (commitState(next)) renderSettings();
-            }
+            const exists = state.recurring.some(x => x.id === btn.dataset.toggleRec);
+            if (!exists) return;
+            const next = { ...state, recurring: state.recurring.map(x => x.id === btn.dataset.toggleRec ? { ...x, enabled: !x.enabled } : x) };
+            if (commitState(next)) renderSettings();
           });
         });
         rList.querySelectorAll('[data-del-rec]').forEach(btn => {
           btn.addEventListener('click', () => {
             openConfirm('确定删除这条周期规则吗？已入账的流水不受影响。', () => {
-              const next = JSON.parse(JSON.stringify(state));
-              next.recurring = next.recurring.filter(x => x.id !== btn.dataset.delRec);
+              const next = { ...state, recurring: state.recurring.filter(x => x.id !== btn.dataset.delRec) };
               if (commitState(next)) showToast('已删除周期规则');
               renderSettings();
             });
@@ -1573,6 +1604,12 @@
       bh.innerHTML = state.backups.length === 0
         ? `<p>暂无导出记录</p>`
         : state.backups.map(b => `<p>• ${escapeHtml(toShanghaiParts(b.created_at)?.display || '')} · ${Math.max(0, Math.trunc(Number(b.count) || 0))} 条 (${escapeHtml(b.note || '导出')})</p>`).join('');
+      const corruptBar = document.getElementById('corrupt-backup-bar');
+      if (corruptBar) {
+        let hasCorrupt = false;
+        try { hasCorrupt = !!localStorage.getItem(CORRUPT_KEY); } catch (e) {}
+        corruptBar.classList.toggle('hidden', !hasCorrupt);
+      }
       const statusEl = document.getElementById('export-status-text');
       if (statusEl) {
         const usage = storageUsage();
@@ -1710,7 +1747,7 @@
       const isXlsx = /\.xlsx?$/i.test(file.name);
       const limit = isXlsx ? 5 * 1024 * 1024 : 10 * 1024 * 1024;
       if (file.size > limit) { showToast(`文件过大（上限 ${isXlsx ? '5' : '10'} MB），已拒绝导入`, 'error'); return; }
-      if (isXlsx && !(await loadXlsxLib())) { showToast('XLSX 解析库加载失败，请检查网络后重试或导入 CSV', 'error'); return; }
+      if (isXlsx && !(await loadXlsxLib())) { showToast('XLSX 解析库加载失败，请刷新缓存后重试或改导 CSV', 'error'); return; }
       const reader = new FileReader();
       reader.onload = (ev) => {
         try {
@@ -2142,11 +2179,8 @@
       });
     }
 
-    function updateReimbursedVisibility() {
-      syncModalMetaPills();
-    }
-
     function openExpenseModal(editId = null, presetDate = null) {
+      modalTriggerEl = document.activeElement;
       const modal = document.getElementById('expense-modal');
       const delBtn = document.getElementById('m-delete-btn');
       const timePop = document.getElementById('m-time-pop');
@@ -2220,17 +2254,20 @@
       document.body.classList.remove('modal-open');
       // 取消/误触关闭不作废 draftId，允许重新点击「粘贴记账」补记（仅保存成功才登记已消费）
       activeClipDraftId = null;
+      if (modalTriggerEl && document.contains(modalTriggerEl) && typeof modalTriggerEl.focus === 'function') {
+        modalTriggerEl.focus({ preventScroll: true });
+      }
+      modalTriggerEl = null;
     }
 
     function deleteExpenseWithConfirm(id) {
       openConfirm('确定要删除这条流水记录吗？', () => {
-        const next = JSON.parse(JSON.stringify(state));
-        const before = next.expenses.length;
-        next.expenses = next.expenses.filter(e => e.id !== id);
-        if (next.expenses.length === before) {
+        const nextExpenses = state.expenses.filter(e => e.id !== id);
+        if (nextExpenses.length === state.expenses.length) {
           showToast('记录不存在', 'error');
           return;
         }
+        const next = { ...state, expenses: nextExpenses };
         const ok = commitState(next);
         closeExpenseModal();
         renderAll();
@@ -2262,6 +2299,8 @@
         btn.className = `tab-btn px-4 py-1.5 rounded-full text-xs transition-all cursor-pointer ${
           active ? 'lg-btn font-semibold text-[#0284C7] dark:text-sky-300' : 'font-medium text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
         }`;
+        if (active) btn.setAttribute('aria-current', 'page');
+        else btn.removeAttribute('aria-current');
       });
       let activeIdx = 0;
       document.querySelectorAll('.tab-btn-mobile').forEach((btn, idx) => {
@@ -2270,6 +2309,8 @@
         btn.className = `tab-btn-mobile relative z-10 py-2 flex flex-col items-center justify-center gap-0.5 text-[10px] transition-all active:scale-95 cursor-pointer ${
           active ? 'text-[#0284C7] dark:text-sky-300 font-semibold' : 'text-slate-500/85 dark:text-slate-400 font-medium'
         }`;
+        if (active) btn.setAttribute('aria-current', 'page');
+        else btn.removeAttribute('aria-current');
         const svg = btn.querySelector('svg');
         if (svg) svg.style.transform = active ? 'scale(1.08) translateY(-0.5px)' : 'scale(1)';
       });
@@ -2325,7 +2366,7 @@
           </div>
           <div class="flex items-center gap-1.5 shrink-0">
             <span class="text-xs sm:text-sm font-bold tabular-nums ${amtClass}">${ui.privacyMode ? '¥****' : `${prefix}${formatMoney(e.amount)}`}</span>
-            <button type="button" data-dr-del-id="${escapeHtml(e.id)}" aria-label="删除" class="w-7 h-7 rounded-full text-slate-300 hover:text-rose-500 hover:bg-rose-500/10 flex items-center justify-center transition cursor-pointer">✕</button>
+            <button type="button" data-dr-del-id="${escapeHtml(e.id)}" aria-label="删除" class="w-9 h-9 rounded-full text-slate-300 hover:text-rose-500 hover:bg-rose-500/10 flex items-center justify-center transition cursor-pointer">✕</button>
           </div>
         </div>`;
     }
@@ -2358,7 +2399,7 @@
                   <span class="text-sm font-semibold text-slate-900 dark:text-white truncate">${escapeHtml(b.account)}</span>
                   <span class="text-[10px] font-medium px-2 py-0.5 rounded-full shrink-0 ${badgeCls}">${badgeText}</span>
                 </div>
-                <p class="text-[11px] text-slate-400 mt-0.5 truncate">基准后变动 ${b.delta >= 0 ? '+' : '-'}${formatMoney(Math.abs(b.delta))}</p>
+                <p class="text-[11px] text-slate-400 mt-0.5 truncate">基准后变动 ${formatSignedMoney(b.delta)}</p>
               </div>
               <div class="flex items-center gap-1.5 shrink-0">
                 <span class="text-sm font-bold tabular-nums ${b.current >= 0 ? 'text-slate-900 dark:text-white' : 'text-rose-600 dark:text-rose-400'}">${formatMoney(b.current)}</span>
@@ -2467,7 +2508,7 @@
               </div>
               <div class="text-right">
                 <p class="text-[11px] text-slate-400">基准后变动</p>
-                <p class="font-semibold tabular-nums mt-0.5 ${info.delta >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}">${info.delta >= 0 ? '+' : '-'}${formatMoney(Math.abs(info.delta))}</p>
+                <p class="font-semibold tabular-nums mt-0.5 ${info.delta >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}">${formatSignedMoney(info.delta)}</p>
               </div>
             </div>
           </div>
@@ -2724,9 +2765,9 @@
           <div class="rounded-2xl bg-white/60 dark:bg-white/[0.05] border border-white/80 dark:border-white/[0.1] p-4 space-y-2.5 text-xs">
             <div class="flex items-baseline justify-between"><span class="text-slate-500">当前余额</span><span class="text-lg font-bold tabular-nums">${formatMoney(balInfo.current)}</span></div>
             <div class="grid grid-cols-2 gap-2 pt-2 border-t border-black/[0.05] dark:border-white/[0.08]">
-              <div><p class="text-[11px] text-slate-400">本期支出</p><p class="font-semibold text-rose-600 dark:text-rose-400 tabular-nums mt-0.5">-${formatMoney(fromCents(expC))}</p></div>
-              <div class="text-right"><p class="text-[11px] text-slate-400">本期收入</p><p class="font-semibold text-emerald-600 dark:text-emerald-400 tabular-nums mt-0.5">+${formatMoney(fromCents(incC))}</p></div>
-              ${(tinC || toutC) ? `<div class="col-span-2 text-[11px] text-slate-400 tabular-nums">转入 +${formatMoney(fromCents(tinC))} · 转出 -${formatMoney(fromCents(toutC))}</div>` : ''}
+              <div><p class="text-[11px] text-slate-400">本期支出</p><p class="font-semibold text-rose-600 dark:text-rose-400 tabular-nums mt-0.5">${formatSignedMoney(fromCents(expC), '-')}</p></div>
+              <div class="text-right"><p class="text-[11px] text-slate-400">本期收入</p><p class="font-semibold text-emerald-600 dark:text-emerald-400 tabular-nums mt-0.5">${formatSignedMoney(fromCents(incC), '+')}</p></div>
+              ${(tinC || toutC) ? `<div class="col-span-2 text-[11px] text-slate-400 tabular-nums">转入 ${formatSignedMoney(fromCents(tinC), '+')} · 转出 ${formatSignedMoney(fromCents(toutC), '-')}</div>` : ''}
             </div>
           </div>
           ${listHtml}
@@ -3161,8 +3202,7 @@
       });
       document.getElementById('confirm-modal').addEventListener('click', (ev) => {
         if (ev.target.id === 'confirm-modal') {
-          document.getElementById('confirm-modal').classList.add('hidden');
-          ui.confirmCallback = null;
+          closeConfirm(true);
         }
       });
       document.addEventListener('keydown', (ev) => {
@@ -3171,8 +3211,7 @@
         const expenseEl = document.getElementById('expense-modal');
         const splashEl = document.getElementById('app-splash');
         if (confirmEl && !confirmEl.classList.contains('hidden')) {
-          confirmEl.classList.add('hidden');
-          ui.confirmCallback = null;
+          closeConfirm(true);
         } else if (expenseEl && !expenseEl.classList.contains('hidden')) {
           closeExpenseModal();
         } else if (ui.drawer) {
@@ -3188,7 +3227,7 @@
       document.querySelectorAll('.m-type-btn').forEach(btn => {
         btn.addEventListener('click', () => setModalType(btn.dataset.mtype));
       });
-      document.getElementById('m-trip').addEventListener('input', updateReimbursedVisibility);
+      document.getElementById('m-trip').addEventListener('input', syncModalMetaPills);
       document.getElementById('m-time').addEventListener('change', syncModalMetaPills);
       document.getElementById('m-time').addEventListener('input', syncModalMetaPills);
       document.getElementById('m-time-pill').addEventListener('click', () => {
@@ -3329,15 +3368,16 @@
         });
         if (!cleaned) { showToast('记录字段无效，未保存', 'error'); return; }
 
-        const next = JSON.parse(JSON.stringify(state));
+        const nextExpenses = state.expenses.slice();
         if (id) {
-          const idx = next.expenses.findIndex(e => e.id === id);
+          const idx = nextExpenses.findIndex(e => e.id === id);
           if (idx === -1) { showToast('要编辑的记录不存在', 'error'); return; }
-          cleaned.raw_text = next.expenses[idx].raw_text || '';
-          next.expenses[idx] = cleaned;
+          cleaned.raw_text = nextExpenses[idx].raw_text || '';
+          nextExpenses[idx] = cleaned;
         } else {
-          next.expenses.push(cleaned);
+          nextExpenses.push(cleaned);
         }
+        const next = { ...state, expenses: nextExpenses };
         if (!commitState(next)) return;
         if (activeClipDraftId) {
           markClipDraftConsumed(activeClipDraftId);
@@ -3352,13 +3392,11 @@
       });
 
       document.getElementById('confirm-cancel-btn').addEventListener('click', () => {
-        document.getElementById('confirm-modal').classList.add('hidden');
-        ui.confirmCallback = null;
+        closeConfirm(true);
       });
       document.getElementById('confirm-ok-btn').addEventListener('click', () => {
-        document.getElementById('confirm-modal').classList.add('hidden');
         const cb = ui.confirmCallback;
-        ui.confirmCallback = null;
+        closeConfirm(true);
         if (cb) cb();
       });
 
@@ -3410,10 +3448,11 @@
           ? new Date().toISOString()
           : shanghaiLocalToISO(calLocal);
         if (!account || initial_balance === null || !validDateISO(as_of)) { showToast('请填写完整校准信息', 'error'); return; }
-        const next = JSON.parse(JSON.stringify(state));
-        const idx = next.balances.findIndex(b => b.account === account);
-        if (idx >= 0) next.balances[idx] = { account, initial_balance, as_of };
-        else next.balances.push({ account, initial_balance, as_of });
+        const nextBalances = state.balances.slice();
+        const idx = nextBalances.findIndex(b => b.account === account);
+        if (idx >= 0) nextBalances[idx] = { account, initial_balance, as_of };
+        else nextBalances.push({ account, initial_balance, as_of });
+        const next = { ...state, balances: nextBalances };
         if (!commitState(next)) return;
         ui.calAsOfDirty = false;
         renderAll();
@@ -3440,8 +3479,7 @@
           raw_text: ''
         });
         if (!cleaned) { showToast('调整记录字段无效', 'error'); return; }
-        const next = JSON.parse(JSON.stringify(state));
-        next.expenses.push(cleaned);
+        const next = { ...state, expenses: [...state.expenses, cleaned] };
         if (!commitState(next)) return;
         document.getElementById('adj-delta').value = '';
         document.getElementById('adj-note').value = '';
@@ -3470,8 +3508,7 @@
           raw_text: ''
         });
         if (!cleaned) { showToast('工资记录字段无效', 'error'); return; }
-        const next = JSON.parse(JSON.stringify(state));
-        next.expenses.push(cleaned);
+        const next = { ...state, expenses: [...state.expenses, cleaned] };
         if (!commitState(next)) return;
         document.getElementById('sal-amount').value = '';
         document.getElementById('sal-note').value = '';
@@ -3490,10 +3527,7 @@
         renderCalendar();
       });
       document.getElementById('cal-next-month').addEventListener('click', () => {
-        const [y, m] = ui.calMonth.split('-').map(Number);
-        const ny = m === 12 ? y + 1 : y;
-        const nm = m === 12 ? 1 : m + 1;
-        ui.calMonth = `${ny}-${String(nm).padStart(2, '0')}`;
+        ui.calMonth = monthAdd(ui.calMonth, 1);
         ui.calSelectedDay = '';
         renderCalendar();
       });
@@ -3520,10 +3554,9 @@
         const category = document.getElementById('budget-category').value;
         const monthly_limit = safeAmount(document.getElementById('budget-limit').value);
         if (!category || monthly_limit === null) { showToast('请填写有效预算', 'error'); return; }
-        const next = JSON.parse(JSON.stringify(state));
-        const idx = next.budgets.findIndex(b => b.category === category);
-        if (idx >= 0) next.budgets[idx].monthly_limit = monthly_limit;
-        else next.budgets.push({ category, monthly_limit });
+        const nextBudgets = state.budgets.map(b => b.category === category ? { ...b, monthly_limit } : b);
+        if (!nextBudgets.some(b => b.category === category)) nextBudgets.push({ category, monthly_limit });
+        const next = { ...state, budgets: nextBudgets };
         if (!commitState(next)) return;
         document.getElementById('budget-limit').value = '';
         renderAll();
@@ -3544,8 +3577,7 @@
           showToast('金额需大于 0，入账日需在 1–31 之间（小月自动取月末）', 'error');
           return;
         }
-        const next = JSON.parse(JSON.stringify(state));
-        next.recurring.push({ id: uid(), name, type, category, amount, account, day_of_month, note, enabled: true, last_executed_month: '' });
+        const next = { ...state, recurring: [...state.recurring, { id: uid(), name, type, category, amount, account, day_of_month, note, enabled: true, last_executed_month: '' }] };
         if (!commitState(next)) return;
         document.getElementById('rec-name').value = '';
         document.getElementById('rec-amount').value = '';
@@ -3574,6 +3606,7 @@
         let tag = 'all';
         if (scope === 'month') {
           tag = document.getElementById('export-month').value;
+          if (!tag) { showToast('请先选择导出月份', 'error'); return; }
           list = list.filter(e => toShanghaiParts(e.occurred_at)?.ym === tag);
         } else if (scope === 'year') {
           tag = document.getElementById('export-year').value;
@@ -3678,6 +3711,22 @@
         };
         reader.readAsText(file);
       });
+
+      const exportCorruptBtn = document.getElementById('export-corrupt-btn');
+      if (exportCorruptBtn) {
+        exportCorruptBtn.addEventListener('click', () => {
+          let raw = '';
+          try { raw = localStorage.getItem(CORRUPT_KEY) || ''; } catch (e) {}
+          if (!raw) {
+            showToast('未找到隔离的原始数据', 'info');
+            renderSettings();
+            return;
+          }
+          downloadTextFile('ledger_corrupt_backup.json', raw, 'application/json;charset=utf-8').then(ok => {
+            if (ok) showToast('已导出损坏前原始数据');
+          });
+        });
+      }
 
       document.getElementById('clear-all-data-btn').addEventListener('click', () => {
         const expN = state.expenses.length;
@@ -3884,7 +3933,7 @@
       splashTimerId = setTimeout(dismissSplash, reduceMotion ? 650 : durationMs);
     }
 
-    // 剪贴板记账（载荷格式：#acc|draftId|amount|account|note）
+    // 剪贴板记账（载荷格式：#acc|draftId|amount|account|note|expense(或 income)）
     function loadClipConsumed() {
       try {
         const raw = localStorage.getItem(CLIP_CONSUMED_KEY);
@@ -4090,7 +4139,6 @@
           }).catch(() => {});
           // 新版 SW 激活后不刷新当前页（下次打开自然用新版缓存），
           // 避免任何情况下的开屏重载循环。
-          navigator.serviceWorker.addEventListener('controllerchange', () => {});
         });
       }
     }
