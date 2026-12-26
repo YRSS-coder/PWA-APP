@@ -122,14 +122,14 @@
           <button type="button" data-range="all" class="ov-range-btn px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-all cursor-pointer">全部</button>
         </div>
 
-        <input id="ov-month-picker" type="month" class="lg-control col-span-2 sm:col-span-1 w-full sm:w-auto h-9 px-3.5 text-xs sm:text-sm font-medium rounded-full text-center sm:text-left" />
-        <select id="ov-year-picker" class="hidden lg-control col-span-2 sm:col-span-1 w-full sm:w-auto h-9 px-3.5 text-xs sm:text-sm font-medium rounded-full"></select>
+        <input id="ov-month-picker" type="month" aria-label="选择月份" class="lg-control col-span-2 sm:col-span-1 w-full sm:w-auto h-9 px-3.5 text-xs sm:text-sm font-medium rounded-full text-center sm:text-left" />
+        <select id="ov-year-picker" aria-label="选择年份" class="hidden lg-control col-span-2 sm:col-span-1 w-full sm:w-auto h-9 px-3.5 text-xs sm:text-sm font-medium rounded-full"></select>
 
-        <select id="ov-category-filter" class="lg-control w-full sm:w-auto h-9 px-3 text-xs sm:text-sm rounded-full truncate">
+        <select id="ov-category-filter" aria-label="按分类筛选" class="lg-control w-full sm:w-auto h-9 px-3 text-xs sm:text-sm rounded-full truncate">
           <option value="">全部分类</option>
         </select>
 
-        <select id="ov-account-filter" class="lg-control w-full sm:w-auto h-9 px-3 text-xs sm:text-sm rounded-full truncate">
+        <select id="ov-account-filter" aria-label="按账户筛选" class="lg-control w-full sm:w-auto h-9 px-3 text-xs sm:text-sm rounded-full truncate">
           <option value="">全部账户</option>
         </select>
       </div>
@@ -305,24 +305,24 @@
         <div id="ov-records-body" class="ov-collapse-body hidden space-y-4">
         <!-- 明细筛选条 -->
         <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
-          <select id="df-type" class="px-3.5 py-2 text-xs rounded-xl lg-control">
+          <select id="df-type" aria-label="按类型筛选" class="px-3.5 py-2 text-xs rounded-xl lg-control">
             <option value="">全部类型</option>
             <option value="expense">仅支出</option>
             <option value="income">仅收入</option>
             <option value="transfer">仅转账</option>
           </select>
-          <select id="df-category" class="px-3.5 py-2 text-xs rounded-xl lg-control">
+          <select id="df-category" aria-label="按明细分类筛选" class="px-3.5 py-2 text-xs rounded-xl lg-control">
             <option value="">全部分类</option>
           </select>
-          <select id="df-account" class="px-3.5 py-2 text-xs rounded-xl lg-control">
+          <select id="df-account" aria-label="按明细账户筛选" class="px-3.5 py-2 text-xs rounded-xl lg-control">
             <option value="">全部账户</option>
           </select>
-          <select id="df-reimbursed" class="px-3.5 py-2 text-xs rounded-xl lg-control">
+          <select id="df-reimbursed" aria-label="按报销状态筛选" class="px-3.5 py-2 text-xs rounded-xl lg-control">
             <option value="">全部报销状态</option>
             <option value="pending">仅待报销</option>
             <option value="done">仅已报销</option>
           </select>
-          <input id="df-keyword" type="text" placeholder="搜索备注 / 分类 / 出差..." class="col-span-2 sm:col-span-1 px-3.5 py-2 text-xs rounded-xl lg-control" />
+          <input id="df-keyword" type="text" aria-label="搜索备注、分类或出差标签" placeholder="搜索备注 / 分类 / 出差..." class="col-span-2 sm:col-span-1 px-3.5 py-2 text-xs rounded-xl lg-control" />
         </div>
 
         <!-- 移动端原生按日分组账单流 -->
@@ -446,7 +446,7 @@
         <div class="lg:col-span-2 apple-card rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] shadow-apple p-5">
           <div class="flex flex-wrap items-center justify-between gap-2 mb-3.5">
             <h3 class="text-[15px] font-semibold">余额变动明细</h3>
-            <select id="bal-ledger-account" class="px-3.5 py-1.5 text-xs rounded-full lg-control">
+            <select id="bal-ledger-account" aria-label="按账户筛选余额变动" class="px-3.5 py-1.5 text-xs rounded-full lg-control">
               <option value="">全部账户</option>
             </select>
           </div>
@@ -550,10 +550,10 @@
       <div id="trip-detail-card" class="apple-card rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] shadow-apple p-5 sm:p-6 space-y-4">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="flex flex-wrap items-center gap-2">
-            <select id="trip-filter-name" class="px-3.5 py-1.5 text-xs rounded-full lg-control">
+            <select id="trip-filter-name" aria-label="按出差标签筛选" class="px-3.5 py-1.5 text-xs rounded-full lg-control">
               <option value="">全部出差</option>
             </select>
-            <select id="trip-filter-status" class="px-3.5 py-1.5 text-xs rounded-full lg-control">
+            <select id="trip-filter-status" aria-label="按报销状态筛选" class="px-3.5 py-1.5 text-xs rounded-full lg-control">
               <option value="">全部状态</option>
               <option value="pending">仅待报销</option>
               <option value="done">仅已报销</option>
@@ -570,7 +570,7 @@
           <table class="w-full text-left border-collapse text-xs sm:text-sm">
             <thead>
               <tr class="border-b border-black/[0.06] dark:border-white/[0.08] text-slate-400 text-[11px] uppercase">
-                <th class="py-2.5 pr-2 w-8"><input id="trip-check-all" type="checkbox" class="rounded accent-sky-500" /></th>
+                <th class="py-2.5 pr-2 w-8"><input id="trip-check-all" type="checkbox" aria-label="全选出差明细" class="rounded accent-sky-500" /></th>
                 <th class="py-2.5 px-2 font-medium">时间</th>
                 <th class="py-2.5 px-2 font-medium">出差标签</th>
                 <th class="py-2.5 px-2 font-medium">分类</th>
@@ -592,8 +592,8 @@
         <div class="apple-card h-full flex flex-col rounded-[22px] border border-black/[0.05] dark:border-white/[0.08] shadow-apple p-5 sm:p-6 space-y-4">
           <h3 class="text-[15px] font-semibold">月度预算设置</h3>
           <form id="budget-form" class="grid grid-cols-2 sm:grid-cols-[1fr_120px_auto] gap-2">
-            <select id="budget-category" class="w-full px-3 py-2 text-xs rounded-xl lg-control"></select>
-            <input id="budget-limit" type="number" step="0.01" min="0" required placeholder="月限额 ¥" class="w-full px-3 py-2 text-xs rounded-xl lg-control" />
+            <select id="budget-category" aria-label="选择预算分类" class="w-full px-3 py-2 text-xs rounded-xl lg-control"></select>
+            <input id="budget-limit" type="number" step="0.01" min="0" required aria-label="月度预算限额" placeholder="月限额 ¥" class="w-full px-3 py-2 text-xs rounded-xl lg-control" />
             <button type="submit" class="col-span-2 sm:col-span-1 gemini-btn px-4 py-2 rounded-full text-white text-xs font-semibold shadow-sm transition cursor-pointer">保存预算</button>
           </form>
           <div id="settings-budget-list" class="space-y-2"></div>
@@ -610,16 +610,16 @@
           </div>
 
           <form id="recurring-form" class="grid grid-cols-2 sm:grid-cols-3 gap-2">
-            <input id="rec-name" type="text" required maxlength="60" placeholder="名称（如：房租）" class="w-full px-3 py-2 text-xs rounded-xl lg-control" />
-            <select id="rec-type" class="w-full px-3 py-2 text-xs rounded-xl lg-control">
+            <input id="rec-name" type="text" required maxlength="60" aria-label="周期账单名称" placeholder="名称（如：房租）" class="w-full px-3 py-2 text-xs rounded-xl lg-control" />
+            <select id="rec-type" aria-label="周期账单类型" class="w-full px-3 py-2 text-xs rounded-xl lg-control">
               <option value="expense">支出</option>
               <option value="income">收入</option>
             </select>
-            <select id="rec-category" class="w-full px-3 py-2 text-xs rounded-xl lg-control"></select>
-            <input id="rec-amount" type="number" step="0.01" min="0.01" required placeholder="金额 ¥" class="w-full px-3 py-2 text-xs rounded-xl lg-control" />
-            <input id="rec-account" list="account-datalist" required value="微信" placeholder="账户" class="w-full px-3 py-2 text-xs rounded-xl lg-control" />
-            <input id="rec-day" type="number" min="1" max="31" required placeholder="每月几号(1-31)" class="w-full px-3 py-2 text-xs rounded-xl lg-control" />
-            <input id="rec-note" type="text" placeholder="备注（可选）" class="col-span-2 w-full px-3 py-2 text-xs rounded-xl lg-control" />
+            <select id="rec-category" aria-label="周期账单分类" class="w-full px-3 py-2 text-xs rounded-xl lg-control"></select>
+            <input id="rec-amount" type="number" step="0.01" min="0.01" required aria-label="周期账单金额" placeholder="金额 ¥" class="w-full px-3 py-2 text-xs rounded-xl lg-control" />
+            <input id="rec-account" list="account-datalist" required value="微信" aria-label="周期账单账户" placeholder="账户" class="w-full px-3 py-2 text-xs rounded-xl lg-control" />
+            <input id="rec-day" type="number" min="1" max="31" required aria-label="每月入账日" placeholder="每月几号(1-31)" class="w-full px-3 py-2 text-xs rounded-xl lg-control" />
+            <input id="rec-note" type="text" aria-label="周期账单备注" placeholder="备注（可选）" class="col-span-2 w-full px-3 py-2 text-xs rounded-xl lg-control" />
             <button type="submit" class="col-span-2 sm:col-span-1 gemini-btn px-3 py-2 rounded-full text-white text-xs font-semibold cursor-pointer">+ 新增规则</button>
           </form>
 
@@ -648,15 +648,15 @@
           <h3 class="text-[15px] font-semibold">导出 CSV 账单</h3>
           <p class="text-xs text-slate-500 leading-relaxed">内置公式注入防护（= + - @ 自动转义），可直接用 Excel 打开。</p>
           <div class="space-y-2.5">
-            <select id="export-scope" class="w-full px-3.5 py-2 text-xs rounded-xl lg-control">
+            <select id="export-scope" aria-label="导出范围" class="w-full px-3.5 py-2 text-xs rounded-xl lg-control">
               <option value="all">全部记录</option>
               <option value="month">按指定月份</option>
               <option value="year">按指定年份</option>
               <option value="trip">按指定出差</option>
             </select>
-            <input id="export-month" type="month" class="hidden w-full px-3.5 py-2 text-xs rounded-xl lg-control" />
-            <select id="export-year" class="hidden w-full px-3.5 py-2 text-xs rounded-xl lg-control"></select>
-            <select id="export-trip" class="hidden w-full px-3.5 py-2 text-xs rounded-xl lg-control"></select>
+            <input id="export-month" type="month" aria-label="选择导出月份" class="hidden w-full px-3.5 py-2 text-xs rounded-xl lg-control" />
+            <select id="export-year" aria-label="选择导出年份" class="hidden w-full px-3.5 py-2 text-xs rounded-xl lg-control"></select>
+            <select id="export-trip" aria-label="选择导出出差标签" class="hidden w-full px-3.5 py-2 text-xs rounded-xl lg-control"></select>
           </div>
           <button id="export-csv-btn" type="button" class="mt-auto lg-btn-ink w-full py-2.5 rounded-full text-xs font-semibold cursor-pointer">下载 CSV 文件</button>
         </div>
@@ -808,7 +808,7 @@
           </div>
           <div class="modal-note-divider mt-1.5 pt-2 flex items-center gap-2">
             <svg class="w-3.5 h-3.5 text-slate-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h10"/></svg>
-            <input id="m-note" type="text" maxlength="500" placeholder="添加备注（选填）..." class="w-full text-xs bg-transparent focus:outline-none text-slate-700 dark:text-slate-200 placeholder:text-slate-400" />
+            <input id="m-note" type="text" maxlength="500" aria-label="备注" placeholder="添加备注（选填）..." class="w-full text-xs bg-transparent focus:outline-none text-slate-700 dark:text-slate-200 placeholder:text-slate-400" />
           </div>
         </div>
 
@@ -832,7 +832,7 @@
           </div>
           <!-- 自定义账户内联输入框 -->
           <div id="m-custom-acc-pop" class="hidden inline-pop flex items-center gap-1.5 pt-1">
-            <input id="m-custom-acc-input" type="text" maxlength="60" placeholder="输入自定义账户名..." class="flex-1 h-8 px-3 text-xs rounded-full lg-control" />
+            <input id="m-custom-acc-input" type="text" maxlength="60" aria-label="自定义账户名称" placeholder="输入自定义账户名..." class="flex-1 h-8 px-3 text-xs rounded-full lg-control" />
             <button id="m-custom-acc-ok" type="button" class="lg-btn-sky h-8 px-3 rounded-full text-xs font-semibold cursor-pointer shrink-0">确定</button>
             <button id="m-custom-acc-cancel" type="button" class="lg-btn h-8 px-2.5 rounded-full text-xs text-slate-500 cursor-pointer shrink-0">✕</button>
           </div>
@@ -846,7 +846,7 @@
 
         <!-- 时间展开小条 -->
         <div id="m-time-pop" class="hidden inline-pop flex items-center gap-1.5">
-          <input id="m-time" type="datetime-local" required class="flex-1 h-8 px-3 text-xs rounded-full lg-control" />
+          <input id="m-time" type="datetime-local" required aria-label="记账时间" class="flex-1 h-8 px-3 text-xs rounded-full lg-control" />
           <button id="m-time-now-btn" type="button" class="lg-btn h-8 px-2.5 rounded-full text-[11px] font-medium text-slate-600 dark:text-slate-300 cursor-pointer shrink-0">刚刚</button>
           <button id="m-time-yest-btn" type="button" class="lg-btn h-8 px-2.5 rounded-full text-[11px] font-medium text-slate-600 dark:text-slate-300 cursor-pointer shrink-0">昨天</button>
         </div>
@@ -855,7 +855,7 @@
         <div id="m-trip-pop" class="hidden inline-pop space-y-1.5">
           <div id="m-trip-quick-list" class="hidden flex flex-wrap gap-1.5"></div>
           <div id="m-trip-row" class="flex items-center gap-1.5">
-            <input id="m-trip" list="trip-datalist" maxlength="60" placeholder="输入出差标签..." class="flex-1 h-8 px-3 text-xs rounded-full lg-control" />
+            <input id="m-trip" list="trip-datalist" maxlength="60" aria-label="出差标签" placeholder="输入出差标签..." class="flex-1 h-8 px-3 text-xs rounded-full lg-control" />
             <button id="m-reimbursed-btn" type="button" class="hidden meta-pill shrink-0">待报销</button>
           </div>
         </div>

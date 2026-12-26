@@ -1,5 +1,5 @@
 // Personal Bill Service Worker：真离线缓存，vendor 独立长缓存，更新不打断当前操作
-const CACHE_VER = '32';
+const CACHE_VER = '33';
 const CACHE_PREFIX = 'personal-bill-yrss-';
 const CACHE_NAME = CACHE_PREFIX + 'v' + CACHE_VER;
 const VENDOR_CACHE = 'personal-bill-vendor-v1';
@@ -8,6 +8,9 @@ const PRECACHE = [
   './app.css',
   './app.js',
   './manifest.json',
+  './icons/icon-192.png',
+  './icons/icon-512.png',
+  './icons/icon-maskable-512.png',
   './icons/icon-192.svg',
   './icons/icon-512.svg'
 ];
@@ -60,13 +63,7 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
 
   if (req.mode === 'navigate') {
-    const netPromise = fetch(req).then((res) => {
-      if (res && res.ok) {
-        const copy = res.clone();
-        caches.open(CACHE_NAME).then((cache) => cache.put('./index.html', copy)).catch(() => {});
-      }
-      return res;
-    });
+    const netPromise = fetch(req);
     event.waitUntil(netPromise.catch(() => {}));
     event.respondWith((async () => {
       const cached = await caches.match('./index.html');

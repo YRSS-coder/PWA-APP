@@ -22,6 +22,17 @@
     const SCHEMA_VERSION = 1;
     const XLSX_SRI = 'sha384-EnyY0/GSHQGSxSgMwaIPzSESbqoOLSexfnSMN2AP+39Ckmn92stwABZynq1JyzdT';
     let lastPersistedRaw = null;
+    let storageLocked = false;
+    let storageLockReason = '';
+    const PRIVACY_MUTED_CLS = 'text-slate-500 dark:text-slate-400';
+
+    function guardStorageWrite() {
+      if (!storageLocked) return true;
+      showToast(storageLockReason === 'schema-too-new'
+        ? '本地数据版本较新，当前为只读保护模式（请更新应用或恢复兼容备份）'
+        : '本地数据损坏已开启只读保护，请导出隔离备份或用 JSON 备份恢复', 'error');
+      return false;
+    }
 
     // ---- 安全与金额工具层（Carbon 深审补强）----
     function safeStr(v, max = 200) {
@@ -147,6 +158,19 @@
         }
         seenExpenseIds.add(e.id);
       });
+      // P2-2 去重：budgets/balances 按键保留最后一条（后写入配置覆盖前者）；recurring 按 id 保留第一条（保持首条规则身份）
+      const budgetMap = new Map();
+      out.budgets.forEach(b => budgetMap.set(b.category, b));
+      out.budgets = Array.from(budgetMap.values());
+      const balanceMap = new Map();
+      out.balances.forEach(b => balanceMap.set(b.account, b));
+      out.balances = Array.from(balanceMap.values());
+      const seenRecIds = new Set();
+      out.recurring = out.recurring.filter(r => {
+        if (seenRecIds.has(r.id)) return false;
+        seenRecIds.add(r.id);
+        return true;
+      });
       return { state: out, dropped };
     }
     function tryWriteState(next) {
@@ -161,6 +185,10 @@
     let lastSyncedVersion = -1;
 
     function commitState(next, opts = {}) {
+      if (storageLocked && !opts.allowUnlock) {
+        if (!opts.silentError) guardStorageWrite();
+        return false;
+      }
       if (!tryWriteState(next)) {
         if (!opts.silentError) {
           showToast('保存失败：本地存储可能已满，未改动现有数据', 'error');
@@ -173,6 +201,10 @@
           }
         }
         return false;
+      }
+      if (opts.allowUnlock) {
+        storageLocked = false;
+        storageLockReason = '';
       }
       state = next;
       stateVersion++;
@@ -191,6 +223,7 @@
     }
     function recordExport(note, count) {
       try { localStorage.setItem(LAST_EXPORT_KEY, new Date().toISOString()); } catch (e) {}
+      if (storageLocked) return;
       const nextBackups = [{ created_at: new Date().toISOString(), count: Math.max(0, Math.trunc(count || 0)), note }, ...state.backups].slice(0, 30);
       const next = { ...state, backups: nextBackups };
       if (!commitState(next, { silentError: true })) {
@@ -271,6 +304,16 @@
       return `${base}+08:00`;
     }
 
+    function sortByTimeDesc(arr) {
+      return arr
+        .map((item, idx) => {
+          const t = Date.parse(item.occurred_at);
+          return { item, idx, ts: Number.isNaN(t) ? -Infinity : t };
+        })
+        .sort((a, b) => (b.ts - a.ts) || (a.idx - b.idx))
+        .map(x => x.item);
+    }
+
     function nowShanghaiParts() {
       return toShanghaiParts(new Date());
     }
@@ -340,6 +383,8 @@
 
     function loadState() {
       let raw = null;
+      storageLocked = false;
+      storageLockReason = '';
       try {
         raw = localStorage.getItem(STORAGE_KEY);
         if (raw) {
@@ -350,15 +395,19 @@
         }
       } catch (e) {
         if (e && e.message === 'schema-too-new') {
+          storageLocked = true;
+          storageLockReason = 'schema-too-new';
           state = { expenses: [], budgets: [], recurring: [], balances: [], backups: [] };
           stateVersion++;
-          setTimeout(() => showToast('本地数据版本较新，请刷新/升级应用后再打开', 'error'), 600);
+          setTimeout(() => showToast('本地数据版本较新，已开启只读保护，请刷新/升级应用后再打开', 'error'), 600);
           return;
         }
         if (raw) { try { localStorage.setItem(CORRUPT_KEY, raw); } catch (e2) {} }
+        storageLocked = true;
+        storageLockReason = 'corrupt';
         state = { expenses: [], budgets: [], recurring: [], balances: [], backups: [] };
         stateVersion++;
-        setTimeout(() => showToast('本地数据损坏，已隔离备份原始数据，请用 JSON 备份恢复', 'error'), 600);
+        setTimeout(() => showToast('本地数据损坏，已隔离备份原始数据并开启只读保护，请用 JSON 备份恢复', 'error'), 600);
       }
     }
 
@@ -507,27 +556,33 @@
       return `${Math.floor(idx / 12)}-${String(idx % 12 + 1).padStart(2, '0')}`;
     }
     function executeRecurring(forceAll = false, silent = false) {
+      if (storageLocked) {
+        if (!silent) guardStorageWrite();
+        return 0;
+      }
       const now = nowShanghaiParts();
       const currentMonth = now.ym;
       const currentDay = Number(now.day);
       let count = 0;
-      const next = JSON.parse(JSON.stringify(state));
-      next.recurring.forEach(rule => {
-        if (!rule.enabled) return;
+      const nextExpenses = state.expenses.slice();
+      const nextRecurring = state.recurring.map(rule => {
+        if (!rule.enabled) return rule;
         const amount = safeAmount(rule.amount);
-        if (amount === null || amount <= 0) return;
+        if (amount === null || amount <= 0) return rule;
         let months = [];
         if (/^\d{4}-\d{2}$/.test(rule.last_executed_month || '')) {
           let cursor = monthAdd(rule.last_executed_month, 1);
           while (cursor <= currentMonth && months.length < 12) { months.push(cursor); cursor = monthAdd(cursor, 1); }
           if (months.length === 0 && forceAll) {
             const prefix = `[周期] ${rule.name}`;
-            const exists = next.expenses.some(e => typeof e.note === 'string' && (e.note === prefix || e.note.startsWith(`${prefix} - `)) && toShanghaiParts(e.occurred_at)?.ym === currentMonth);
+            const exists = nextExpenses.some(e => typeof e.note === 'string' && (e.note === prefix || e.note.startsWith(`${prefix} - `)) && toShanghaiParts(e.occurred_at)?.ym === currentMonth);
             if (!exists) months = [currentMonth];
           }
         } else if (forceAll || currentDay >= Math.min(Number(rule.day_of_month) || 1, new Date(Number(now.year), Number(now.month), 0).getDate())) {
           months = [currentMonth];
         }
+        let lastExecutedMonth = rule.last_executed_month;
+        let changed = false;
         months.forEach(ym => {
           if (ym === currentMonth && !forceAll) {
             const [yy, mm] = ym.split('-').map(Number);
@@ -537,7 +592,7 @@
           const [yy, mm] = ym.split('-').map(Number);
           const dim = new Date(yy, mm, 0).getDate();
           const day = Math.min(Math.max(1, Number(rule.day_of_month) || 1), dim);
-          next.expenses.push({
+          nextExpenses.push({
             id: uid(),
             occurred_at: `${ym}-${String(day).padStart(2, '0')}T09:00:00+08:00`,
             type: rule.type,
@@ -550,11 +605,14 @@
             note: rule.note ? `[周期] ${rule.name} - ${rule.note}` : `[周期] ${rule.name}`,
             raw_text: ''
           });
-          rule.last_executed_month = ym;
+          lastExecutedMonth = ym;
+          changed = true;
           count++;
         });
+        return changed ? { ...rule, last_executed_month: lastExecutedMonth } : rule;
       });
       if (count > 0) {
+        const next = { ...state, expenses: nextExpenses, recurring: nextRecurring };
         if (!commitState(next)) { showToast('周期账单入账保存失败，已回滚', 'error'); return 0; }
         showToast(`周期账单已自动入账 ${count} 笔`);
       } else if (!silent) {
@@ -698,9 +756,8 @@
       document.getElementById('ov-month-picker').value = ui.ovMonth;
 
       const now = nowShanghaiParts();
-      const filtered = state.expenses
-        .filter(e => matchTopFilter(e, ui.ovRange, ui.ovMonth, ui.ovYear))
-        .sort((a, b) => new Date(b.occurred_at) - new Date(a.occurred_at));
+      const filtered = sortByTimeDesc(state.expenses
+        .filter(e => matchTopFilter(e, ui.ovRange, ui.ovMonth, ui.ovYear)));
 
       const todayExpense = fromCents(state.expenses
         .filter(e => e.type === 'expense' && toShanghaiParts(e.occurred_at)?.ymd === now.ymd)
@@ -732,17 +789,23 @@
 
       const totalAssets = fromCents(computeAccountBalances().filter(b => b.account !== PENDING_ACC).reduce((s, b) => s + signedCentsOf(b.current), 0));
 
-      document.getElementById('kpi-today').textContent = formatMoney(todayExpense);
-      document.getElementById('kpi-expense').textContent = formatMoney(periodExpense);
-      document.getElementById('kpi-income').textContent = formatMoney(periodIncome);
+      const kpiTodayEl = document.getElementById('kpi-today');
+      kpiTodayEl.textContent = formatMoney(todayExpense);
+      kpiTodayEl.className = `text-base sm:text-lg font-bold tracking-[-0.02em] tabular-nums mt-0.5 truncate ${ui.privacyMode ? PRIVACY_MUTED_CLS : 'text-rose-600 dark:text-rose-400'}`;
+      const kpiExpEl = document.getElementById('kpi-expense');
+      kpiExpEl.textContent = formatMoney(periodExpense);
+      kpiExpEl.className = `text-base sm:text-xl font-bold tracking-[-0.025em] tabular-nums mt-1.5 truncate ${ui.privacyMode ? PRIVACY_MUTED_CLS : 'text-rose-600 dark:text-rose-400'}`;
+      const kpiIncEl = document.getElementById('kpi-income');
+      kpiIncEl.textContent = formatMoney(periodIncome);
+      kpiIncEl.className = `text-base sm:text-xl font-bold tracking-[-0.025em] tabular-nums mt-1.5 truncate ${ui.privacyMode ? PRIVACY_MUTED_CLS : 'text-emerald-600 dark:text-emerald-400'}`;
       const netEl = document.getElementById('kpi-net');
       netEl.textContent = ui.privacyMode ? '¥****' : `${net >= 0 ? '+' : '-'}${formatMoney(Math.abs(net))}`;
-      netEl.className = `text-base sm:text-lg font-bold tracking-[-0.02em] tabular-nums mt-0.5 ${ui.privacyMode ? 'text-slate-500 dark:text-slate-400' : (net >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400')}`;
+      netEl.className = `text-base sm:text-lg font-bold tracking-[-0.02em] tabular-nums mt-0.5 ${ui.privacyMode ? PRIVACY_MUTED_CLS : (net >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400')}`;
       document.getElementById('kpi-transfer').textContent = formatMoney(periodTransfer);
       document.getElementById('kpi-count').textContent = `${filtered.length} 笔`;
       const momEl = document.getElementById('kpi-mom');
       momEl.textContent = ui.privacyMode ? '***' : momText;
-      momEl.className = `text-base sm:text-lg font-bold tracking-[-0.02em] tabular-nums mt-0.5 truncate ${ui.privacyMode ? 'text-slate-400' : momClass}`;
+      momEl.className = `text-base sm:text-lg font-bold tracking-[-0.02em] tabular-nums mt-0.5 truncate ${ui.privacyMode ? PRIVACY_MUTED_CLS : momClass}`;
       document.getElementById('kpi-assets').textContent = formatMoney(totalAssets);
 
       renderOverviewBudgets(now);
@@ -953,7 +1016,7 @@
               <p class="text-[11px] text-slate-400 mt-0.5">${toShanghaiParts(e.occurred_at)?.ymd || ''} · ${escapeHtml(e.category)} · ${escapeHtml(e.account)}</p>
             </div>
           </div>
-          <span class="text-xs sm:text-sm font-semibold text-rose-600 dark:text-rose-400 tabular-nums shrink-0 ml-2">${formatSignedMoney(e.amount, '-')}</span>
+          <span class="text-xs sm:text-sm font-semibold ${ui.privacyMode ? PRIVACY_MUTED_CLS : 'text-rose-600 dark:text-rose-400'} tabular-nums shrink-0 ml-2">${formatSignedMoney(e.amount, '-')}</span>
         </button>`).join('');
 
       el.querySelectorAll('[data-edit-id]').forEach(btn => {
@@ -996,8 +1059,8 @@
             <p class="text-[11px] text-slate-400 mt-0.5">${a.count} 笔流水</p>
           </div>
           <div class="text-right text-xs tabular-nums space-y-0.5">
-            <p class="font-semibold text-rose-600 dark:text-rose-400">支 ${formatSignedMoney(fromCents(a.expC), '-')}</p>
-            <p class="font-semibold text-emerald-600 dark:text-emerald-400">收 ${formatSignedMoney(fromCents(a.incC), '+')}</p>
+            <p class="font-semibold ${ui.privacyMode ? PRIVACY_MUTED_CLS : 'text-rose-600 dark:text-rose-400'}">支 ${formatSignedMoney(fromCents(a.expC), '-')}</p>
+            <p class="font-semibold ${ui.privacyMode ? PRIVACY_MUTED_CLS : 'text-emerald-600 dark:text-emerald-400'}">收 ${formatSignedMoney(fromCents(a.incC), '+')}</p>
             ${a.tinC || a.toutC ? `<p class="text-slate-400">转入 ${formatSignedMoney(fromCents(a.tinC), '+')} · 转出 ${formatSignedMoney(fromCents(a.toutC), '-')}</p>` : ''}
           </div>
         </button>`).join('');
@@ -1026,9 +1089,8 @@
     }
 
     function renderDetailOnly() {
-      const filtered = state.expenses
-        .filter(e => matchTopFilter(e, ui.ovRange, ui.ovMonth, ui.ovYear))
-        .sort((a, b) => new Date(b.occurred_at) - new Date(a.occurred_at));
+      const filtered = sortByTimeDesc(state.expenses
+        .filter(e => matchTopFilter(e, ui.ovRange, ui.ovMonth, ui.ovYear)));
       renderDetailTable(filtered);
     }
 
@@ -1111,7 +1173,7 @@
               const p = toShanghaiParts(e.occurred_at);
               const timeHM = p ? `${p.hour}:${p.minute}` : '';
               const meta = getCategoryMeta(e.category);
-              const amtClass = e.type === 'expense' ? 'text-rose-600 dark:text-rose-400' : e.type === 'income' ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500';
+              const amtClass = ui.privacyMode ? PRIVACY_MUTED_CLS : (e.type === 'expense' ? 'text-rose-600 dark:text-rose-400' : e.type === 'income' ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500');
               const prefix = e.type === 'expense' ? '-' : e.type === 'income' ? '+' : '⇄';
               const accText = e.type === 'transfer' ? `${escapeHtml(e.account)} → ${escapeHtml(e.transfer_to || '')}` : escapeHtml(e.account);
               const tripPill = e.trip
@@ -1119,7 +1181,7 @@
                 : '';
 
               return `
-                <div data-m-row-id="${escapeHtml(e.id)}" class="flex items-center justify-between gap-3 px-3.5 py-3 hover:bg-white/60 dark:hover:bg-white/[0.05] active:scale-[0.99] transition cursor-pointer">
+                <div data-m-row-id="${escapeHtml(e.id)}" role="button" tabindex="0" class="flex items-center justify-between gap-3 px-3.5 py-3 hover:bg-white/60 dark:hover:bg-white/[0.05] active:scale-[0.99] transition cursor-pointer">
                   <div class="flex items-center gap-3 min-w-0">
                     <span class="w-9 h-9 rounded-2xl ${meta.bg} flex items-center justify-center shrink-0">
                       <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none">${meta.svg}</svg>
@@ -1158,7 +1220,7 @@
         } else {
           tbody.innerHTML = visible.map(e => {
             const p = toShanghaiParts(e.occurred_at);
-            const amtClass = e.type === 'expense' ? 'text-rose-600 dark:text-rose-400' : e.type === 'income' ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500';
+            const amtClass = ui.privacyMode ? PRIVACY_MUTED_CLS : (e.type === 'expense' ? 'text-rose-600 dark:text-rose-400' : e.type === 'income' ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500');
             const prefix = e.type === 'expense' ? '-' : e.type === 'income' ? '+' : '⇄';
             const accText = e.type === 'transfer' ? `${escapeHtml(e.account)} → ${escapeHtml(e.transfer_to || '')}` : escapeHtml(e.account);
             const tripBadge = e.trip
@@ -1171,7 +1233,7 @@
               : '<span class="text-slate-300 dark:text-slate-700">—</span>';
 
             return `
-              <tr data-row-id="${escapeHtml(e.id)}" class="hover:bg-slate-100/60 dark:hover:bg-white/[0.04] transition cursor-pointer">
+              <tr data-row-id="${escapeHtml(e.id)}" role="button" tabindex="0" class="hover:bg-slate-100/60 dark:hover:bg-white/[0.04] transition cursor-pointer">
                 <td class="py-3 pr-3 whitespace-nowrap text-xs text-slate-500 tabular-nums">${p ? p.display : ''}</td>
                 <td class="py-3 px-2 whitespace-nowrap"><span class="px-2.5 py-0.5 rounded-full bg-slate-100 dark:bg-white/[0.07] text-xs font-medium">${escapeHtml(e.category)}</span></td>
                 <td class="py-3 px-2 whitespace-nowrap text-right font-semibold tabular-nums ${amtClass}">${formatSignedMoney(e.amount, prefix)}</td>
@@ -1227,10 +1289,10 @@
               ${badgeText}
             </span>
           </div>
-          <p class="text-lg sm:text-2xl font-bold tracking-[-0.025em] tabular-nums truncate ${b.current >= 0 ? 'text-slate-900 dark:text-white' : 'text-rose-600 dark:text-rose-400'}">${formatMoney(b.current)}</p>
+          <p class="text-lg sm:text-2xl font-bold tracking-[-0.025em] tabular-nums truncate ${ui.privacyMode ? PRIVACY_MUTED_CLS : (b.current >= 0 ? 'text-slate-900 dark:text-white' : 'text-rose-600 dark:text-rose-400')}">${formatMoney(b.current)}</p>
           <div class="pt-2 border-t border-black/[0.05] dark:border-white/[0.07] text-[10px] sm:text-[11px] text-slate-400 space-y-0.5 min-w-0">
             <p class="truncate">基准：${formatMoney(b.initial_balance)}</p>
-            <p class="truncate">变动：<span class="font-semibold tabular-nums ${b.delta >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}">${formatSignedMoney(b.delta)}</span></p>
+            <p class="truncate">变动：<span class="font-semibold tabular-nums ${ui.privacyMode ? PRIVACY_MUTED_CLS : (b.delta >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400')}">${formatSignedMoney(b.delta)}</span></p>
           </div>
         </div>`;
       }).join('');
@@ -1239,26 +1301,28 @@
       if (!ui.calAsOfDirty || !document.getElementById('cal-asof').value) document.getElementById('cal-asof').value = now.inputLocal;
       if (!document.getElementById('sal-date').value) document.getElementById('sal-date').value = now.ymd;
 
-      const salaries = state.expenses
-        .filter(e => e.type === 'income')
-        .sort((a, b) => new Date(b.occurred_at) - new Date(a.occurred_at))
-        .slice(0, 12);
+      const salaries = sortByTimeDesc(state.expenses.filter(e => e.type === 'income')).slice(0, 12);
       const salEl = document.getElementById('salary-list');
       salEl.innerHTML = salaries.length === 0
         ? `<p class="text-xs text-slate-400 py-6 text-center">暂无收入记录</p>`
         : salaries.map(s => `
-          <div data-edit-id="${escapeHtml(s.id)}" class="flex items-center justify-between p-3 rounded-2xl bg-slate-100/60 dark:bg-white/[0.04] hover:bg-slate-100 dark:hover:bg-white/[0.08] transition cursor-pointer">
+          <div data-edit-id="${escapeHtml(s.id)}" role="button" tabindex="0" class="flex items-center justify-between p-3 rounded-2xl bg-slate-100/60 dark:bg-white/[0.04] hover:bg-slate-100 dark:hover:bg-white/[0.08] transition cursor-pointer">
             <div>
               <p class="text-xs font-semibold">${escapeHtml(s.note || '收入')}</p>
               <p class="text-[11px] text-slate-400 mt-0.5">${toShanghaiParts(s.occurred_at)?.ymd} · ${escapeHtml(s.account)}</p>
             </div>
-            <span class="text-xs font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">${formatSignedMoney(s.amount, '+')}</span>
+            <span class="text-xs font-bold tabular-nums ${ui.privacyMode ? PRIVACY_MUTED_CLS : 'text-emerald-600 dark:text-emerald-400'}">${formatSignedMoney(s.amount, '+')}</span>
           </div>`).join('');
-      salEl.querySelectorAll('[data-edit-id]').forEach(el => el.addEventListener('click', () => openExpenseModal(el.dataset.editId)));
+      salEl.querySelectorAll('[data-edit-id]').forEach(el => {
+        el.addEventListener('click', () => openExpenseModal(el.dataset.editId));
+        el.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openExpenseModal(el.dataset.editId); }
+        });
+      });
 
       const filterAcc = ui.balLedgerAccount;
       const ledgerRows = [];
-      const sorted = [...state.expenses].sort((a, b) => new Date(b.occurred_at) - new Date(a.occurred_at));
+      const sorted = sortByTimeDesc(state.expenses);
       sorted.forEach(e => {
         if (e.type === 'transfer') {
           if (!filterAcc || e.account === filterAcc) {
@@ -1279,16 +1343,21 @@
       lBody.innerHTML = ledgerRows.length === 0
         ? `<tr><td colspan="5" class="py-8 text-center text-slate-400">暂无变动明细</td></tr>`
         : ledgerRows.slice(0, 60).map(r => `
-          <tr data-edit-id="${escapeHtml(r.id)}" class="hover:bg-slate-100/60 dark:hover:bg-white/[0.04] transition cursor-pointer">
+          <tr data-edit-id="${escapeHtml(r.id)}" role="button" tabindex="0" class="hover:bg-slate-100/60 dark:hover:bg-white/[0.04] transition cursor-pointer">
             <td class="py-2.5 pr-2 whitespace-nowrap text-slate-500 tabular-nums">${toShanghaiParts(r.time)?.display || ''}</td>
             <td class="py-2.5 px-2 whitespace-nowrap font-semibold">${escapeHtml(r.account)}</td>
             <td class="py-2.5 px-2 whitespace-nowrap">${escapeHtml(r.label)}</td>
-            <td class="py-2.5 px-2 text-right font-semibold tabular-nums ${r.delta >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}">
+            <td class="py-2.5 px-2 text-right font-semibold tabular-nums ${ui.privacyMode ? PRIVACY_MUTED_CLS : (r.delta >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400')}">
               ${formatSignedMoney(r.delta)}
             </td>
             <td class="py-2.5 pl-2 text-slate-500 truncate max-w-[160px]">${escapeHtml(r.note || '—')}</td>
           </tr>`).join('');
-      lBody.querySelectorAll('[data-edit-id]').forEach(el => el.addEventListener('click', () => openExpenseModal(el.dataset.editId)));
+      lBody.querySelectorAll('[data-edit-id]').forEach(el => {
+        el.addEventListener('click', () => openExpenseModal(el.dataset.editId));
+        el.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openExpenseModal(el.dataset.editId); }
+        });
+      });
     }
 
     // =========================================================================
@@ -1341,8 +1410,8 @@
               <span class="text-xs ${isToday ? 'px-2 py-0.5 rounded-full bg-gradient-to-r from-[#2563EB] to-[#0EA5E9] text-white font-semibold' : 'font-medium text-slate-600 dark:text-slate-300'}">${d}</span>
             </div>
             <div class="w-full space-y-0.5 overflow-hidden">
-              ${exp > 0 ? `<p class="text-[10px] sm:text-xs font-semibold text-rose-600 dark:text-rose-300 truncate tabular-nums">${ui.privacyMode ? '***' : `-${exp.toFixed(0)}`}</p>` : ''}
-              ${inc > 0 ? `<p class="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 truncate tabular-nums">${ui.privacyMode ? '***' : `+${inc.toFixed(0)}`}</p>` : ''}
+              ${exp > 0 ? `<p class="text-[10px] sm:text-xs font-semibold truncate tabular-nums ${ui.privacyMode ? PRIVACY_MUTED_CLS : 'text-rose-600 dark:text-rose-300'}">${ui.privacyMode ? '***' : `-${exp.toFixed(0)}`}</p>` : ''}
+              ${inc > 0 ? `<p class="text-[10px] font-semibold truncate tabular-nums ${ui.privacyMode ? PRIVACY_MUTED_CLS : 'text-emerald-600 dark:text-emerald-400'}">${ui.privacyMode ? '***' : `+${inc.toFixed(0)}`}</p>` : ''}
             </div>
           </button>`;
       }
@@ -1367,9 +1436,8 @@
         return;
       }
 
-      const dayItems = state.expenses
-        .filter(e => toShanghaiParts(e.occurred_at)?.ymd === ui.calSelectedDay)
-        .sort((a, b) => new Date(b.occurred_at) - new Date(a.occurred_at));
+      const dayItems = sortByTimeDesc(state.expenses
+        .filter(e => toShanghaiParts(e.occurred_at)?.ymd === ui.calSelectedDay));
 
       titleEl.textContent = `${ui.calSelectedDay} 账单明细（共 ${dayItems.length} 笔）`;
       addDayBtn.classList.remove('hidden');
@@ -1378,10 +1446,10 @@
         listEl.innerHTML = `<p class="text-xs text-slate-400 py-8 text-center">这一天还没有记账记录</p>`;
       } else {
         listEl.innerHTML = dayItems.map(e => {
-          const amtClass = e.type === 'expense' ? 'text-rose-600 dark:text-rose-400' : e.type === 'income' ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500';
+          const amtClass = ui.privacyMode ? PRIVACY_MUTED_CLS : (e.type === 'expense' ? 'text-rose-600 dark:text-rose-400' : e.type === 'income' ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500');
           const prefix = e.type === 'expense' ? '-' : e.type === 'income' ? '+' : '⇄';
           return `
-            <div data-edit-id="${escapeHtml(e.id)}" class="flex items-center justify-between p-3.5 rounded-2xl bg-slate-100/60 dark:bg-white/[0.04] hover:bg-slate-100 dark:hover:bg-white/[0.08] transition cursor-pointer">
+            <div data-edit-id="${escapeHtml(e.id)}" role="button" tabindex="0" class="flex items-center justify-between p-3.5 rounded-2xl bg-slate-100/60 dark:bg-white/[0.04] hover:bg-slate-100 dark:hover:bg-white/[0.08] transition cursor-pointer">
               <div class="min-w-0 pr-3">
                 <p class="text-xs sm:text-sm font-medium truncate">${escapeHtml(e.category)} · ${escapeHtml(e.note || '无备注')}</p>
                 <p class="text-[11px] text-slate-400 mt-0.5">${toShanghaiParts(e.occurred_at)?.display} · ${escapeHtml(e.account)}${e.trip ? ` · 🧳 ${escapeHtml(e.trip)}` : ''}</p>
@@ -1398,6 +1466,12 @@
             if (ev.target.closest('[data-del-id]')) return;
             openExpenseModal(el.dataset.editId);
           });
+          el.addEventListener('keydown', (ev) => {
+            if (ev.key !== 'Enter' && ev.key !== ' ') return;
+            if (ev.target.closest('[data-del-id]')) return;
+            ev.preventDefault();
+            openExpenseModal(el.dataset.editId);
+          });
         });
         listEl.querySelectorAll('[data-del-id]').forEach(btn => {
           btn.addEventListener('click', (ev) => {
@@ -1412,9 +1486,8 @@
     // 9. TAB 4 渲染：出差报销
     // =========================================================================
     function renderTrips() {
-      const tripExpenses = state.expenses
-        .filter(e => e.type === 'expense' && typeof e.trip === 'string' && e.trip.trim() !== '')
-        .sort((a, b) => new Date(b.occurred_at) - new Date(a.occurred_at));
+      const tripExpenses = sortByTimeDesc(state.expenses
+        .filter(e => e.type === 'expense' && typeof e.trip === 'string' && e.trip.trim() !== ''));
 
       let totalC = 0, pendingC = 0, doneC = 0;
       const byTrip = new Map();
@@ -1430,9 +1503,15 @@
         if (e.reimbursed) t.doneC += c; else t.pendingC += c;
         t.count += 1;
       });
-      document.getElementById('trip-kpi-total').textContent = formatMoney(fromCents(totalC));
-      document.getElementById('trip-kpi-pending').textContent = formatMoney(fromCents(pendingC));
-      document.getElementById('trip-kpi-done').textContent = formatMoney(fromCents(doneC));
+      const tripKpiTotal = document.getElementById('trip-kpi-total');
+      tripKpiTotal.textContent = formatMoney(fromCents(totalC));
+      tripKpiTotal.className = `text-2xl font-bold tracking-[-0.025em] tabular-nums mt-2 ${ui.privacyMode ? PRIVACY_MUTED_CLS : 'text-rose-600 dark:text-rose-400'}`;
+      const tripKpiPending = document.getElementById('trip-kpi-pending');
+      tripKpiPending.textContent = formatMoney(fromCents(pendingC));
+      tripKpiPending.className = `text-2xl font-bold tracking-[-0.025em] tabular-nums mt-2 ${ui.privacyMode ? PRIVACY_MUTED_CLS : 'text-amber-600 dark:text-amber-400'}`;
+      const tripKpiDone = document.getElementById('trip-kpi-done');
+      tripKpiDone.textContent = formatMoney(fromCents(doneC));
+      tripKpiDone.className = `text-2xl font-bold tracking-[-0.025em] tabular-nums mt-2 ${ui.privacyMode ? PRIVACY_MUTED_CLS : 'text-emerald-600 dark:text-emerald-400'}`;
       const sumTbody = document.getElementById('trip-summary-tbody');
       const tripRows = Array.from(byTrip.values()).map(t => ({ trip: t.trip, total: fromCents(t.totalC), pending: fromCents(t.pendingC), done: fromCents(t.doneC), count: t.count })).sort((a, b) => b.pending - a.pending);
       if (tripRows.length === 0) {
@@ -1444,8 +1523,8 @@
               <span class="text-sky-600 dark:text-sky-300 inline-flex items-center gap-1">${escapeHtml(t.trip)}<span class="drawer-chevron text-xs">›</span></span>
             </td>
             <td class="py-3 px-2 text-right font-semibold tabular-nums">${formatMoney(t.total)}</td>
-            <td class="py-3 px-2 text-right tabular-nums text-amber-600 dark:text-amber-400 font-semibold">${formatMoney(t.pending)}</td>
-            <td class="py-3 px-2 text-right tabular-nums text-emerald-600 dark:text-emerald-400 font-semibold">${formatMoney(t.done)}</td>
+            <td class="py-3 px-2 text-right tabular-nums font-semibold ${ui.privacyMode ? PRIVACY_MUTED_CLS : 'text-amber-600 dark:text-amber-400'}">${formatMoney(t.pending)}</td>
+            <td class="py-3 px-2 text-right tabular-nums font-semibold ${ui.privacyMode ? PRIVACY_MUTED_CLS : 'text-emerald-600 dark:text-emerald-400'}">${formatMoney(t.done)}</td>
             <td class="py-3 px-2 text-right tabular-nums">${t.count}</td>
             <td class="py-3 pl-2 text-right whitespace-nowrap space-x-1.5">
               <button type="button" data-trip-all-done="${escapeHtml(t.trip)}" class="lg-btn-sky text-xs font-semibold px-3 py-1 rounded-full whitespace-nowrap cursor-pointer">全部已报销</button>
@@ -1486,12 +1565,12 @@
         dTbody.innerHTML = `<tr><td colspan="7" class="py-8 text-center text-xs text-slate-400">暂无符合条件的出差支出</td></tr>`;
       } else {
         dTbody.innerHTML = filtered.map(e => `
-          <tr data-edit-id="${escapeHtml(e.id)}" class="hover:bg-slate-100/60 dark:hover:bg-white/[0.04] transition cursor-pointer">
-            <td class="py-3 pr-2"><input type="checkbox" class="trip-item-chk rounded accent-sky-500" value="${escapeHtml(e.id)}" /></td>
+          <tr data-edit-id="${escapeHtml(e.id)}" role="button" tabindex="0" class="hover:bg-slate-100/60 dark:hover:bg-white/[0.04] transition cursor-pointer">
+            <td class="py-3 pr-2"><input type="checkbox" class="trip-item-chk rounded accent-sky-500" value="${escapeHtml(e.id)}" aria-label="选择此笔出差支出" /></td>
             <td class="py-3 px-2 whitespace-nowrap text-xs text-slate-500 tabular-nums">${toShanghaiParts(e.occurred_at)?.ymd}</td>
             <td class="py-3 px-2 whitespace-nowrap text-xs font-semibold">${escapeHtml(e.trip)}</td>
             <td class="py-3 px-2 whitespace-nowrap text-xs">${escapeHtml(e.category)}</td>
-            <td class="py-3 px-2 text-right font-semibold text-rose-600 dark:text-rose-400 tabular-nums">${formatSignedMoney(e.amount, '-')}</td>
+            <td class="py-3 px-2 text-right font-semibold tabular-nums ${ui.privacyMode ? PRIVACY_MUTED_CLS : 'text-rose-600 dark:text-rose-400'}">${formatSignedMoney(e.amount, '-')}</td>
             <td class="py-3 px-2 text-xs text-slate-500 truncate max-w-[180px]">${escapeHtml(e.note || '—')}</td>
             <td class="py-3 pl-2 text-right whitespace-nowrap">
               ${e.reimbursed
@@ -1505,19 +1584,26 @@
             if (ev.target.tagName === 'INPUT') return;
             openExpenseModal(tr.dataset.editId);
           });
+          tr.addEventListener('keydown', (ev) => {
+            if (ev.key !== 'Enter' && ev.key !== ' ') return;
+            if (ev.target.tagName === 'INPUT') return;
+            ev.preventDefault();
+            openExpenseModal(tr.dataset.editId);
+          });
         });
       }
     }
 
     function batchUpdateReimburseByTrip(tripName, status) {
-      const next = JSON.parse(JSON.stringify(state));
       let n = 0;
-      next.expenses.forEach(e => {
+      const nextExpenses = state.expenses.map(e => {
         if (e.type === 'expense' && e.trip === tripName && e.reimbursed !== status) {
-          e.reimbursed = status;
           n++;
+          return { ...e, reimbursed: status };
         }
+        return e;
       });
+      const next = { ...state, expenses: nextExpenses };
       if (!commitState(next)) return;
       renderAll();
       showToast(`「${tripName}」已更新 ${n} 笔为${status ? '已报销' : '待报销'}`);
@@ -1530,8 +1616,8 @@
         return;
       }
       const set = new Set(ids);
-      const next = JSON.parse(JSON.stringify(state));
-      next.expenses.forEach(e => { if (set.has(e.id)) e.reimbursed = status; });
+      const nextExpenses = state.expenses.map(e => (set.has(e.id) ? { ...e, reimbursed: status } : e));
+      const next = { ...state, expenses: nextExpenses };
       if (!commitState(next)) return;
       renderAll();
       showToast(`已将 ${ids.length} 笔更新为${status ? '已报销' : '待报销'}`);
@@ -1576,7 +1662,7 @@
               <p class="text-[11px] text-slate-400 mt-0.5">${r.type === 'income' ? '收入' : escapeHtml(r.category)} · ${escapeHtml(r.account)} · 上次执行: ${escapeHtml(r.last_executed_month || '未执行')}</p>
             </div>
             <div class="flex items-center gap-2 shrink-0">
-              <span class="font-semibold tabular-nums ${r.type === 'income' ? 'text-emerald-600' : 'text-rose-600'}">${formatSignedMoney(r.amount, r.type === 'income' ? '+' : '-')}</span>
+              <span class="font-semibold tabular-nums ${ui.privacyMode ? PRIVACY_MUTED_CLS : (r.type === 'income' ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400')}">${formatSignedMoney(r.amount, r.type === 'income' ? '+' : '-')}</span>
               <button type="button" data-toggle-rec="${escapeHtml(r.id)}" class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold cursor-pointer ${r.enabled ? 'lg-btn-sky' : 'lg-btn text-slate-500 dark:text-slate-400'}">${r.enabled ? '启用' : '停用'}</button>
               <button type="button" data-del-rec="${escapeHtml(r.id)}" class="lg-btn-danger text-[11px] font-medium px-2.5 py-0.5 rounded-full cursor-pointer">删除</button>
             </div>
@@ -1806,9 +1892,9 @@
           const colReimbursed = findCol(/^已报销$/);
           const colOrder = findCol(/交易单号|交易订单号|订单号|^交易号$/);
 
-          const next = JSON.parse(JSON.stringify(state));
+          const nextExpenses = state.expenses.slice();
           const seen = new Set();
-          next.expenses.forEach(e => {
+          nextExpenses.forEach(e => {
             seen.add(importFingerprint(e));
             const mfp = importMinuteFingerprint(e);
             if (mfp) seen.add(mfp);
@@ -1910,11 +1996,12 @@
             if (mfp) seen.add(mfp);
             if (rec.type === 'transfer' && rec.transfer_to === '待核对账户') pendingTransfer++;
             if (rec.note && rec.note.startsWith('[部分退款待核对] ')) partialRefund++;
-            next.expenses.push(rec);
+            nextExpenses.push(rec);
             success++;
           }
+          const next = { ...state, expenses: nextExpenses };
           if (!commitState(next, { silentError: true })) {
-            showToast('导入保存失败（本地存储可能已满），未入账', 'error');
+            showToast(storageLocked ? '本地存储已开启只读保护，未入账' : '导入保存失败（本地存储可能已满），未入账', 'error');
             return;
           }
           renderAll();
@@ -2350,11 +2437,11 @@
       const p = toShanghaiParts(e.occurred_at);
       const timeText = p ? p.display : '';
       const meta = getCategoryMeta(e.category);
-      const amtClass = e.type === 'expense' ? 'text-rose-600 dark:text-rose-400' : e.type === 'income' ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500';
+      const amtClass = ui.privacyMode ? PRIVACY_MUTED_CLS : (e.type === 'expense' ? 'text-rose-600 dark:text-rose-400' : e.type === 'income' ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500');
       const prefix = e.type === 'expense' ? '-' : e.type === 'income' ? '+' : '⇄';
       const accText = e.type === 'transfer' ? `${escapeHtml(e.account)} → ${escapeHtml(e.transfer_to || '')}` : escapeHtml(e.account);
       return `
-        <div data-dr-edit-id="${escapeHtml(e.id)}" class="flex items-center justify-between gap-3 px-3.5 py-2.5 hover:bg-white/60 dark:hover:bg-white/[0.06] active:scale-[0.99] transition cursor-pointer">
+        <div data-dr-edit-id="${escapeHtml(e.id)}" role="button" tabindex="0" class="flex items-center justify-between gap-3 px-3.5 py-2.5 hover:bg-white/60 dark:hover:bg-white/[0.06] active:scale-[0.99] transition cursor-pointer">
           <div class="flex items-center gap-2.5 min-w-0">
             <span class="w-8 h-8 rounded-xl ${meta.bg} flex items-center justify-center shrink-0">
               <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none">${meta.svg}</svg>
@@ -2402,7 +2489,7 @@
                 <p class="text-[11px] text-slate-400 mt-0.5 truncate">基准后变动 ${formatSignedMoney(b.delta)}</p>
               </div>
               <div class="flex items-center gap-1.5 shrink-0">
-                <span class="text-sm font-bold tabular-nums ${b.current >= 0 ? 'text-slate-900 dark:text-white' : 'text-rose-600 dark:text-rose-400'}">${formatMoney(b.current)}</span>
+                <span class="text-sm font-bold tabular-nums ${ui.privacyMode ? PRIVACY_MUTED_CLS : (b.current >= 0 ? 'text-slate-900 dark:text-white' : 'text-rose-600 dark:text-rose-400')}">${formatMoney(b.current)}</span>
                 <span class="text-slate-400 text-xs">›</span>
               </div>
             </button>`;
@@ -2410,7 +2497,7 @@
         bodyEl.innerHTML = `
           <div class="rounded-2xl bg-sky-500/[0.08] border border-sky-400/25 px-4 py-3 flex items-center justify-between gap-2">
             <span class="text-xs font-medium text-sky-700 dark:text-sky-300">全部账户净资产</span>
-            <span class="text-lg font-bold tabular-nums gemini-text-grad">${formatMoney(fromCents(totalCents))}</span>
+            <span class="text-lg font-bold tabular-nums ${ui.privacyMode ? PRIVACY_MUTED_CLS : 'gemini-text-grad'}">${formatMoney(fromCents(totalCents))}</span>
           </div>
           <div class="space-y-2">${rowsHtml || '<p class="text-xs text-slate-400 py-8 text-center">暂无账户</p>'}</div>`;
         footEl.innerHTML = `<button type="button" data-dr-action="goto-balances" class="gemini-btn w-full py-2.5 rounded-full text-white text-xs font-semibold cursor-pointer">前往账户余额页 →</button>`;
@@ -2422,9 +2509,8 @@
         const category = d.payload.category || '';
         const typeLabel = type === 'expense' ? '支出' : type === 'income' ? '收入' : type === 'transfer' ? '转账' : '流水';
         const periodLabel = getDrawerPeriodLabel();
-        const topFiltered = state.expenses
-          .filter(e => matchTopFilter(e, ui.ovRange, ui.ovMonth, ui.ovYear))
-          .sort((a, b) => new Date(b.occurred_at) - new Date(a.occurred_at));
+        const topFiltered = sortByTimeDesc(state.expenses
+          .filter(e => matchTopFilter(e, ui.ovRange, ui.ovMonth, ui.ovYear)));
         const rows = topFiltered.filter(e => {
           if (type && e.type !== type) return false;
           if (category && e.category !== category) return false;
@@ -2459,7 +2545,7 @@
         const moreHtml = rows.length > d.limit
           ? `<button type="button" data-dr-action="load-more" class="lg-btn w-full py-2 rounded-full text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">加载更多（剩余 ${rows.length - d.limit} 条）</button>`
           : '';
-        const amtColor = type === 'expense' ? 'text-rose-600 dark:text-rose-400' : type === 'income' ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-600 dark:text-slate-300';
+        const amtColor = ui.privacyMode ? PRIVACY_MUTED_CLS : (type === 'expense' ? 'text-rose-600 dark:text-rose-400' : type === 'income' ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-600 dark:text-slate-300');
         bodyEl.innerHTML = `
           <div class="rounded-2xl bg-white/60 dark:bg-white/[0.05] border border-white/80 dark:border-white/[0.1] px-4 py-3 flex items-center justify-between gap-2">
             <div class="min-w-0">
@@ -2481,7 +2567,7 @@
         const acc = d.payload.account || '';
         const info = computeAccountBalances().find(b => b.account === acc) || { account: acc, initial_balance: 0, as_of: null, delta: 0, current: 0 };
         const ledger = [];
-        const sorted = [...state.expenses].sort((a, b) => new Date(b.occurred_at) - new Date(a.occurred_at));
+        const sorted = sortByTimeDesc(state.expenses);
         for (let i = 0; i < sorted.length && ledger.length < 30; i++) {
           const e = sorted[i];
           if (e.type === 'transfer') {
@@ -2499,16 +2585,16 @@
           <div class="rounded-2xl bg-white/60 dark:bg-white/[0.05] border border-white/80 dark:border-white/[0.1] p-4 space-y-3">
             <div class="flex items-baseline justify-between gap-2">
               <span class="text-xs text-slate-500">当前余额</span>
-              <span class="text-xl font-bold tabular-nums ${info.current >= 0 ? 'text-slate-900 dark:text-white' : 'text-rose-600 dark:text-rose-400'}">${formatMoney(info.current)}</span>
+              <span class="text-xl font-bold tabular-nums ${ui.privacyMode ? PRIVACY_MUTED_CLS : (info.current >= 0 ? 'text-slate-900 dark:text-white' : 'text-rose-600 dark:text-rose-400')}">${formatMoney(info.current)}</span>
             </div>
             <div class="grid grid-cols-2 gap-2 pt-2 border-t border-black/[0.05] dark:border-white/[0.08] text-xs">
               <div>
                 <p class="text-[11px] text-slate-400">基准余额</p>
-                <p class="font-semibold tabular-nums mt-0.5">${formatMoney(info.initial_balance)}</p>
+                <p class="font-semibold tabular-nums mt-0.5 ${ui.privacyMode ? PRIVACY_MUTED_CLS : ''}">${formatMoney(info.initial_balance)}</p>
               </div>
               <div class="text-right">
                 <p class="text-[11px] text-slate-400">基准后变动</p>
-                <p class="font-semibold tabular-nums mt-0.5 ${info.delta >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}">${formatSignedMoney(info.delta)}</p>
+                <p class="font-semibold tabular-nums mt-0.5 ${ui.privacyMode ? PRIVACY_MUTED_CLS : (info.delta >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400')}">${formatSignedMoney(info.delta)}</p>
               </div>
             </div>
           </div>
@@ -2525,9 +2611,8 @@
 
       if (d.kind === 'today') {
         const now = nowShanghaiParts();
-        const rows = state.expenses
-          .filter(e => toShanghaiParts(e.occurred_at)?.ymd === now.ymd)
-          .sort((a, b) => new Date(b.occurred_at) - new Date(a.occurred_at));
+        const rows = sortByTimeDesc(state.expenses
+          .filter(e => toShanghaiParts(e.occurred_at)?.ymd === now.ymd));
         const expC = rows.filter(e => e.type === 'expense').reduce((s, e) => s + centsOf(e.amount), 0);
         const incC = rows.filter(e => e.type === 'income').reduce((s, e) => s + centsOf(e.amount), 0);
         titleEl.textContent = '今日账单';
@@ -2543,11 +2628,11 @@
           <div class="grid grid-cols-2 gap-2.5">
             <div class="rounded-2xl bg-white/60 dark:bg-white/[0.05] border border-white/80 dark:border-white/[0.1] p-3.5">
               <p class="text-[11px] text-slate-400">今日支出</p>
-              <p class="text-lg font-bold tabular-nums text-rose-600 dark:text-rose-400 mt-0.5">${formatMoney(fromCents(expC))}</p>
+              <p class="text-lg font-bold tabular-nums mt-0.5 ${ui.privacyMode ? PRIVACY_MUTED_CLS : 'text-rose-600 dark:text-rose-400'}">${formatMoney(fromCents(expC))}</p>
             </div>
             <div class="rounded-2xl bg-white/60 dark:bg-white/[0.05] border border-white/80 dark:border-white/[0.1] p-3.5">
               <p class="text-[11px] text-slate-400">今日收入</p>
-              <p class="text-lg font-bold tabular-nums text-emerald-600 dark:text-emerald-400 mt-0.5">${formatMoney(fromCents(incC))}</p>
+              <p class="text-lg font-bold tabular-nums mt-0.5 ${ui.privacyMode ? PRIVACY_MUTED_CLS : 'text-emerald-600 dark:text-emerald-400'}">${formatMoney(fromCents(incC))}</p>
             </div>
           </div>
           ${listHtml}
@@ -2592,11 +2677,11 @@
           <div class="rounded-2xl bg-white/60 dark:bg-white/[0.05] border border-white/80 dark:border-white/[0.1] p-4 space-y-3">
             <div class="flex items-baseline justify-between gap-2">
               <span class="text-xs text-slate-500">收支结余</span>
-              <span class="text-xl font-bold tabular-nums ${netC >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}">${ui.privacyMode ? '¥****' : `${netC >= 0 ? '+' : '-'}${formatMoney(Math.abs(fromCents(netC)))}`}</span>
+              <span class="text-xl font-bold tabular-nums ${ui.privacyMode ? PRIVACY_MUTED_CLS : (netC >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400')}">${ui.privacyMode ? '¥****' : `${netC >= 0 ? '+' : '-'}${formatMoney(Math.abs(fromCents(netC)))}`}</span>
             </div>
             <div class="grid grid-cols-2 gap-2 pt-2 border-t border-black/[0.05] dark:border-white/[0.08] text-xs">
-              <div><p class="text-[11px] text-slate-400">本期收入</p><p class="font-semibold tabular-nums text-emerald-600 dark:text-emerald-400 mt-0.5">${formatMoney(fromCents(incC))}</p></div>
-              <div class="text-right"><p class="text-[11px] text-slate-400">本期支出</p><p class="font-semibold tabular-nums text-rose-600 dark:text-rose-400 mt-0.5">${formatMoney(fromCents(expC))}</p></div>
+              <div><p class="text-[11px] text-slate-400">本期收入</p><p class="font-semibold tabular-nums mt-0.5 ${ui.privacyMode ? PRIVACY_MUTED_CLS : 'text-emerald-600 dark:text-emerald-400'}">${formatMoney(fromCents(incC))}</p></div>
+              <div class="text-right"><p class="text-[11px] text-slate-400">本期支出</p><p class="font-semibold tabular-nums mt-0.5 ${ui.privacyMode ? PRIVACY_MUTED_CLS : 'text-rose-600 dark:text-rose-400'}">${formatMoney(fromCents(expC))}</p></div>
             </div>
           </div>
           <div class="rounded-2xl bg-white/55 dark:bg-white/[0.04] border border-white/75 dark:border-white/[0.08] p-4 space-y-3">
@@ -2656,7 +2741,7 @@
           </div>
           <div class="rounded-2xl bg-sky-500/[0.08] border border-sky-400/25 px-4 py-3 flex items-center justify-between text-xs">
             <span class="text-slate-600 dark:text-slate-300 font-medium">环比变动</span>
-            <span class="font-bold tabular-nums ${ui.privacyMode ? 'text-slate-400' : (diffC > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400')}">${ui.privacyMode ? '¥****' : `${diffC >= 0 ? '+' : '-'}${formatMoney(Math.abs(fromCents(diffC)))}`}（${pctText}）</span>
+            <span class="font-bold tabular-nums ${ui.privacyMode ? PRIVACY_MUTED_CLS : (diffC > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400')}">${ui.privacyMode ? '¥****' : `${diffC >= 0 ? '+' : '-'}${formatMoney(Math.abs(fromCents(diffC)))}`}（${pctText}）</span>
           </div>
           <div class="rounded-2xl bg-white/55 dark:bg-white/[0.04] border border-white/75 dark:border-white/[0.08] p-4 space-y-2.5">
             <p class="text-xs font-semibold text-slate-600 dark:text-slate-300">增长最快 Top 3 分类</p>
@@ -2687,10 +2772,10 @@
             : `<div class="rounded-2xl bg-white/55 dark:bg-white/[0.04] border border-white/75 dark:border-white/[0.08] divide-y divide-black/[0.04] dark:divide-white/[0.06] overflow-hidden">${top5.map(renderDrawerRecordRow).join('')}</div>`);
         bodyEl.innerHTML = `
           <div class="rounded-2xl bg-white/60 dark:bg-white/[0.05] border border-white/80 dark:border-white/[0.1] p-4 grid grid-cols-2 gap-3 text-xs">
-            <div><p class="text-[11px] text-slate-400">月度总预算</p><p class="font-bold tabular-nums mt-0.5">${formatMoney(fromCents(limitC))}</p></div>
-            <div class="text-right"><p class="text-[11px] text-slate-400">每日可用</p><p class="font-bold tabular-nums text-sky-600 dark:text-sky-300 mt-0.5">${formatMoney(daily)}</p></div>
-            <div><p class="text-[11px] text-slate-400">今日已花</p><p class="font-semibold tabular-nums text-rose-600 dark:text-rose-400 mt-0.5">${formatMoney(fromCents(todayC))}</p></div>
-            <div class="text-right"><p class="text-[11px] text-slate-400">预算剩余</p><p class="font-semibold tabular-nums ${ui.privacyMode ? 'text-slate-400' : (remainC >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400')} mt-0.5">${formatMoney(fromCents(remainC))}</p></div>
+            <div><p class="text-[11px] text-slate-400">月度总预算</p><p class="font-bold tabular-nums mt-0.5 ${ui.privacyMode ? PRIVACY_MUTED_CLS : ''}">${formatMoney(fromCents(limitC))}</p></div>
+            <div class="text-right"><p class="text-[11px] text-slate-400">每日可用</p><p class="font-bold tabular-nums mt-0.5 ${ui.privacyMode ? PRIVACY_MUTED_CLS : 'text-sky-600 dark:text-sky-300'}">${formatMoney(daily)}</p></div>
+            <div><p class="text-[11px] text-slate-400">今日已花</p><p class="font-semibold tabular-nums mt-0.5 ${ui.privacyMode ? PRIVACY_MUTED_CLS : 'text-rose-600 dark:text-rose-400'}">${formatMoney(fromCents(todayC))}</p></div>
+            <div class="text-right"><p class="text-[11px] text-slate-400">预算剩余</p><p class="font-semibold tabular-nums mt-0.5 ${ui.privacyMode ? PRIVACY_MUTED_CLS : (remainC >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400')}">${formatMoney(fromCents(remainC))}</p></div>
           </div>
           <p class="text-xs font-semibold text-slate-600 dark:text-slate-300 pt-1">本月前 5 大额支出</p>
           ${listHtml}`;
@@ -2703,9 +2788,8 @@
         const cat = d.payload.category || '__TOTAL__';
         const isTotal = cat === '__TOTAL__';
         const budget = state.budgets.find(b => b.category === cat);
-        const rows = state.expenses
-          .filter(e => e.type === 'expense' && toShanghaiParts(e.occurred_at)?.ym === now.ym && (isTotal || e.category === cat))
-          .sort((a, b) => new Date(b.occurred_at) - new Date(a.occurred_at));
+        const rows = sortByTimeDesc(state.expenses
+          .filter(e => e.type === 'expense' && toShanghaiParts(e.occurred_at)?.ym === now.ym && (isTotal || e.category === cat)));
         const usedC = rows.reduce((s, e) => s + centsOf(e.amount), 0);
         const limitC = budget ? centsOf(budget.monthly_limit) : 0;
         const remainC = limitC - usedC;
@@ -2723,11 +2807,11 @@
           : '';
         bodyEl.innerHTML = `
           <div class="rounded-2xl bg-white/60 dark:bg-white/[0.05] border border-white/80 dark:border-white/[0.1] p-4 grid grid-cols-2 gap-3 text-xs">
-            <div><p class="text-[11px] text-slate-400">已用 / 限额</p><p class="font-bold tabular-nums mt-0.5">${formatMoney(fromCents(usedC))} / ${formatMoney(fromCents(limitC))}</p></div>
-            <div class="text-right"><p class="text-[11px] text-slate-400">日均可用</p><p class="font-bold tabular-nums text-sky-600 dark:text-sky-300 mt-0.5">${formatMoney(daily)}</p></div>
+            <div><p class="text-[11px] text-slate-400">已用 / 限额</p><p class="font-bold tabular-nums mt-0.5 ${ui.privacyMode ? PRIVACY_MUTED_CLS : ''}">${formatMoney(fromCents(usedC))} / ${formatMoney(fromCents(limitC))}</p></div>
+            <div class="text-right"><p class="text-[11px] text-slate-400">日均可用</p><p class="font-bold tabular-nums mt-0.5 ${ui.privacyMode ? PRIVACY_MUTED_CLS : 'text-sky-600 dark:text-sky-300'}">${formatMoney(daily)}</p></div>
             <div class="col-span-2 pt-2 border-t border-black/[0.05] dark:border-white/[0.08] flex items-center justify-between">
               <span class="text-slate-500">${ui.privacyMode ? '预算状态' : (remainC >= 0 ? '预算剩余' : '已超支')}</span>
-              <span class="font-bold tabular-nums ${ui.privacyMode ? 'text-slate-400' : (remainC >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400')}">${ui.privacyMode ? '已隐藏' : formatMoney(Math.abs(fromCents(remainC)))}</span>
+              <span class="font-bold tabular-nums ${ui.privacyMode ? PRIVACY_MUTED_CLS : (remainC >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400')}">${ui.privacyMode ? '已隐藏' : formatMoney(Math.abs(fromCents(remainC)))}</span>
             </div>
           </div>
           ${listHtml}
@@ -2739,9 +2823,8 @@
       if (d.kind === 'account-period') {
         const acc = d.payload.account || '';
         const balInfo = computeAccountBalances().find(b => b.account === acc) || { current: 0 };
-        const rows = state.expenses
-          .filter(e => matchTopFilter(e, ui.ovRange, ui.ovMonth, ui.ovYear) && (e.account === acc || e.transfer_to === acc))
-          .sort((a, b) => new Date(b.occurred_at) - new Date(a.occurred_at));
+        const rows = sortByTimeDesc(state.expenses
+          .filter(e => matchTopFilter(e, ui.ovRange, ui.ovMonth, ui.ovYear) && (e.account === acc || e.transfer_to === acc)));
         let expC = 0, incC = 0, tinC = 0, toutC = 0;
         rows.forEach(e => {
           const c = centsOf(e.amount);
@@ -2763,10 +2846,10 @@
           : '';
         bodyEl.innerHTML = `
           <div class="rounded-2xl bg-white/60 dark:bg-white/[0.05] border border-white/80 dark:border-white/[0.1] p-4 space-y-2.5 text-xs">
-            <div class="flex items-baseline justify-between"><span class="text-slate-500">当前余额</span><span class="text-lg font-bold tabular-nums">${formatMoney(balInfo.current)}</span></div>
+            <div class="flex items-baseline justify-between"><span class="text-slate-500">当前余额</span><span class="text-lg font-bold tabular-nums ${ui.privacyMode ? PRIVACY_MUTED_CLS : ''}">${formatMoney(balInfo.current)}</span></div>
             <div class="grid grid-cols-2 gap-2 pt-2 border-t border-black/[0.05] dark:border-white/[0.08]">
-              <div><p class="text-[11px] text-slate-400">本期支出</p><p class="font-semibold text-rose-600 dark:text-rose-400 tabular-nums mt-0.5">${formatSignedMoney(fromCents(expC), '-')}</p></div>
-              <div class="text-right"><p class="text-[11px] text-slate-400">本期收入</p><p class="font-semibold text-emerald-600 dark:text-emerald-400 tabular-nums mt-0.5">${formatSignedMoney(fromCents(incC), '+')}</p></div>
+              <div><p class="text-[11px] text-slate-400">本期支出</p><p class="font-semibold tabular-nums mt-0.5 ${ui.privacyMode ? PRIVACY_MUTED_CLS : 'text-rose-600 dark:text-rose-400'}">${formatSignedMoney(fromCents(expC), '-')}</p></div>
+              <div class="text-right"><p class="text-[11px] text-slate-400">本期收入</p><p class="font-semibold tabular-nums mt-0.5 ${ui.privacyMode ? PRIVACY_MUTED_CLS : 'text-emerald-600 dark:text-emerald-400'}">${formatSignedMoney(fromCents(incC), '+')}</p></div>
               ${(tinC || toutC) ? `<div class="col-span-2 text-[11px] text-slate-400 tabular-nums">转入 ${formatSignedMoney(fromCents(tinC), '+')} · 转出 ${formatSignedMoney(fromCents(toutC), '-')}</div>` : ''}
             </div>
           </div>
@@ -2778,9 +2861,8 @@
 
       if (d.kind === 'day') {
         const ymd = d.payload.ymd || nowShanghaiParts().ymd;
-        const rows = state.expenses
-          .filter(e => toShanghaiParts(e.occurred_at)?.ymd === ymd)
-          .sort((a, b) => new Date(b.occurred_at) - new Date(a.occurred_at));
+        const rows = sortByTimeDesc(state.expenses
+          .filter(e => toShanghaiParts(e.occurred_at)?.ymd === ymd));
         const expC = rows.filter(e => e.type === 'expense').reduce((s, e) => s + centsOf(e.amount), 0);
         const incC = rows.filter(e => e.type === 'income').reduce((s, e) => s + centsOf(e.amount), 0);
         titleEl.textContent = `${ymd} 账单`;
@@ -2799,9 +2881,8 @@
 
       if (d.kind === 'trip') {
         const trip = d.payload.trip || '';
-        const rows = state.expenses
-          .filter(e => e.type === 'expense' && typeof e.trip === 'string' && e.trip.trim() === trip)
-          .sort((a, b) => new Date(b.occurred_at) - new Date(a.occurred_at));
+        const rows = sortByTimeDesc(state.expenses
+          .filter(e => e.type === 'expense' && typeof e.trip === 'string' && e.trip.trim() === trip));
         const totalC = rows.reduce((s, e) => s + centsOf(e.amount), 0);
         const doneC = rows.filter(e => e.reimbursed).reduce((s, e) => s + centsOf(e.amount), 0);
         const pendingC = totalC - doneC;
@@ -2816,9 +2897,9 @@
           : '';
         bodyEl.innerHTML = `
           <div class="grid grid-cols-3 gap-2 text-center text-xs">
-            <div class="rounded-2xl bg-white/60 dark:bg-white/[0.05] border border-white/80 dark:border-white/[0.1] p-3"><p class="text-[10px] text-slate-400">总支出</p><p class="font-bold text-rose-600 dark:text-rose-400 tabular-nums mt-0.5">${formatMoney(fromCents(totalC))}</p></div>
-            <div class="rounded-2xl bg-white/60 dark:bg-white/[0.05] border border-amber-400/25 p-3"><p class="text-[10px] text-amber-600 dark:text-amber-300">待报销</p><p class="font-bold text-amber-600 dark:text-amber-400 tabular-nums mt-0.5">${formatMoney(fromCents(pendingC))}</p></div>
-            <div class="rounded-2xl bg-white/60 dark:bg-white/[0.05] border border-emerald-400/25 p-3"><p class="text-[10px] text-emerald-600 dark:text-emerald-300">已报销</p><p class="font-bold text-emerald-600 dark:text-emerald-400 tabular-nums mt-0.5">${formatMoney(fromCents(doneC))}</p></div>
+            <div class="rounded-2xl bg-white/60 dark:bg-white/[0.05] border border-white/80 dark:border-white/[0.1] p-3"><p class="text-[10px] text-slate-400">总支出</p><p class="font-bold tabular-nums mt-0.5 ${ui.privacyMode ? PRIVACY_MUTED_CLS : 'text-rose-600 dark:text-rose-400'}">${formatMoney(fromCents(totalC))}</p></div>
+            <div class="rounded-2xl bg-white/60 dark:bg-white/[0.05] border border-amber-400/25 p-3"><p class="text-[10px] text-amber-600 dark:text-amber-300">待报销</p><p class="font-bold tabular-nums mt-0.5 ${ui.privacyMode ? PRIVACY_MUTED_CLS : 'text-amber-600 dark:text-amber-400'}">${formatMoney(fromCents(pendingC))}</p></div>
+            <div class="rounded-2xl bg-white/60 dark:bg-white/[0.05] border border-emerald-400/25 p-3"><p class="text-[10px] text-emerald-600 dark:text-emerald-300">已报销</p><p class="font-bold tabular-nums mt-0.5 ${ui.privacyMode ? PRIVACY_MUTED_CLS : 'text-emerald-600 dark:text-emerald-400'}">${formatMoney(fromCents(doneC))}</p></div>
           </div>
           ${listHtml}
           ${moreHtml}`;
@@ -3050,6 +3131,15 @@
           renderDrawerContent();
         }
       });
+      bodyEl.addEventListener('keydown', (ev) => {
+        if (ev.key !== 'Enter' && ev.key !== ' ') return;
+        if (ev.target.closest('[data-dr-del-id]') || ev.target.closest('button')) return;
+        const editRow = ev.target.closest('[data-dr-edit-id]');
+        if (editRow) {
+          ev.preventDefault();
+          openExpenseModal(editRow.dataset.drEditId);
+        }
+      });
 
       // 抽屉底部主操作按钮事件委托
       footEl.addEventListener('click', (ev) => {
@@ -3093,9 +3183,11 @@
           const billCount = state.expenses.filter(matchAcc).length;
           const calCount = state.balances.filter(b => b.account === acc).length;
           openConfirm(`确定永久删除账户「${acc}」吗？将同时删除该账户相关的全部账单 ${billCount} 笔（含转账）${calCount ? '及基准校准记录' : ''}，且无法恢复！`, () => {
-            const next = JSON.parse(JSON.stringify(state));
-            next.expenses = next.expenses.filter(e => !matchAcc(e));
-            next.balances = next.balances.filter(b => b.account !== acc);
+            const next = {
+              ...state,
+              expenses: state.expenses.filter(e => !matchAcc(e)),
+              balances: state.balances.filter(b => b.account !== acc)
+            };
             if (!commitState(next)) return;
             closeDrawer(false);
             renderAll();
@@ -3165,6 +3257,12 @@
           const rowEl = ev.target.closest('[data-m-row-id]');
           if (rowEl) openExpenseModal(rowEl.dataset.mRowId);
         });
+        ovMobileBox.addEventListener('keydown', (ev) => {
+          if (ev.key !== 'Enter' && ev.key !== ' ') return;
+          if (ev.target.closest('[data-m-del-id]') || ev.target.closest('button')) return;
+          const rowEl = ev.target.closest('[data-m-row-id]');
+          if (rowEl) { ev.preventDefault(); openExpenseModal(rowEl.dataset.mRowId); }
+        });
       }
       const ovTbody = document.getElementById('ov-records-tbody');
       if (ovTbody) {
@@ -3173,6 +3271,12 @@
           if (delBtn) { ev.stopPropagation(); deleteExpenseWithConfirm(delBtn.dataset.delId); return; }
           const tr = ev.target.closest('tr[data-row-id]');
           if (tr) openExpenseModal(tr.dataset.rowId);
+        });
+        ovTbody.addEventListener('keydown', (ev) => {
+          if (ev.key !== 'Enter' && ev.key !== ' ') return;
+          if (ev.target.closest('[data-del-id]') || ev.target.closest('button')) return;
+          const tr = ev.target.closest('tr[data-row-id]');
+          if (tr) { ev.preventDefault(); openExpenseModal(tr.dataset.rowId); }
         });
       }
       if (window.matchMedia) {
@@ -3205,10 +3309,39 @@
           closeConfirm(true);
         }
       });
+      const trapModalFocus = (ev, container) => {
+        if (!container) return;
+        const focusable = Array.from(container.querySelectorAll(
+          'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        )).filter(el => el.offsetParent !== null || el === document.activeElement);
+        if (focusable.length === 0) return;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (ev.shiftKey) {
+          if (document.activeElement === first || !container.contains(document.activeElement)) {
+            ev.preventDefault();
+            last.focus();
+          }
+        } else if (document.activeElement === last || !container.contains(document.activeElement)) {
+          ev.preventDefault();
+          first.focus();
+        }
+      };
       document.addEventListener('keydown', (ev) => {
-        if (ev.key !== 'Escape') return;
         const confirmEl = document.getElementById('confirm-modal');
         const expenseEl = document.getElementById('expense-modal');
+        const drawerEl = document.getElementById('detail-drawer');
+        if (ev.key === 'Tab') {
+          if (confirmEl && !confirmEl.classList.contains('hidden')) {
+            trapModalFocus(ev, confirmEl);
+          } else if (expenseEl && !expenseEl.classList.contains('hidden')) {
+            trapModalFocus(ev, expenseEl);
+          } else if (ui.drawer && drawerEl && !drawerEl.classList.contains('hidden')) {
+            trapModalFocus(ev, drawerEl);
+          }
+          return;
+        }
+        if (ev.key !== 'Escape') return;
         const splashEl = document.getElementById('app-splash');
         if (confirmEl && !confirmEl.classList.contains('hidden')) {
           closeConfirm(true);
@@ -3701,7 +3834,7 @@
           catch (err) { showToast('JSON 备份文件格式无效', 'error'); return; }
           const n = cleaned.state.expenses.length;
           openConfirm(`恢复将覆盖现有 ${state.expenses.length} 条流水及全部配置，换成备份中的 ${n} 条${cleaned.dropped ? `（另有 ${cleaned.dropped} 条异常记录将被丢弃）` : ''}。确定继续吗？`, () => {
-            if (!commitState(cleaned.state, { silentError: true })) {
+            if (!commitState(cleaned.state, { silentError: true, allowUnlock: true })) {
               showToast('恢复保存失败（本地存储可能已满），原数据未动', 'error');
               return;
             }
@@ -3729,6 +3862,7 @@
       }
 
       document.getElementById('clear-all-data-btn').addEventListener('click', () => {
+        if (!guardStorageWrite()) return;
         const expN = state.expenses.length;
         const budN = state.budgets.length;
         const balN = state.balances.length;
@@ -4109,6 +4243,8 @@
         if (ev.key === STORAGE_KEY && ev.newValue && ev.newValue !== lastPersistedRaw) {
           try {
             state = sanitizeState(JSON.parse(ev.newValue)).state;
+            storageLocked = false;
+            storageLockReason = '';
             lastPersistedRaw = ev.newValue;
             stateVersion++;
             renderAll();
